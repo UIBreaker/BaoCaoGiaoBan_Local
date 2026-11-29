@@ -4,12 +4,26 @@ Checkout này được xuất có chọn lọc từ commit `07476dc` của `hosp
 
 ## Chạy trên Windows
 
-### Chạy bằng một nút và mang dữ liệu sang máy khác
+### Mở bản khôi phục trên máy Windows hiện tại
+
+Bấm đúp **`Chay Bao Cao Giao Ban.cmd`**. Nút tự lấy IPv4 nội bộ của card Wi-Fi hoặc Ethernet đang kết nối. Nếu có nhiều lựa chọn, chọn mạng mà các khoa sẽ dùng. Terminal hiện địa chỉ HTTPS cổng 3019 để mở trên máy tính và gửi cho các khoa cùng mạng. Bản khôi phục trong `build/restore-ops` tiếp tục dùng MySQL cục bộ `127.0.0.1:33319/hospital_report_restore_ops`.
+
+Khi IP đổi, nút cấp lại chứng chỉ máy chủ bằng CA hiện có. Thiết bị đã tin cậy CA chỉ cần dùng đường dẫn mới. Lần đầu dùng một card mạng, chọn **Yes** nếu Windows hỏi cấp quyền tạo quy tắc tường lửa. Quy tắc chỉ cho phép TCP 3019 của Node.js trên card đã chọn, từ các thiết bị cùng subnet IPv4.
+
+Terminal hiển thị kết quả khởi động MySQL và web. Bạn có thể đóng Terminal sau khi thấy cả hai đã sẵn sàng. Biểu tượng Giao ban ở cạnh đồng hồ hoặc dưới mũi tên **^** cho biết trạng thái dịch vụ. Bấm đúp biểu tượng để mở trang khi dịch vụ đang chạy.
+
+Để dừng bản khôi phục, bấm chuột phải vào biểu tượng Giao ban, chọn **Tắt dịch vụ** và xác nhận. Bấm đúp **`Chay Bao Cao Giao Ban.cmd`** để chạy lại. Bạn cũng có thể dừng bằng lệnh sau từ PowerShell tại thư mục gốc.
+
+```powershell
+node .\build\restore-ops\lan-trial\run.cjs stop
+```
+
+### Mang dữ liệu của bản thử cổng 3017 sang máy khác
 
 1. **Trên máy cũ**, nếu dự án đang chạy, mở một cửa sổ PowerShell khác và chạy `node .\lan-trial\run.cjs stop` từ thư mục dự án. Đợi cửa sổ chạy web kết thúc. Sau đó sao chép **cả thư mục `.lan-trial`**, gồm `mysql-data`, `config.json`, `initialized` và thư mục MySQL đã giải nén `mysql-8.4.13-winx64`. Giữ bản sao lưu ở nơi riêng tư vì nó chứa cả dữ liệu và mật khẩu.
-2. **Trên máy mới**, cài Node.js 24, tải và giải nén dự án từ GitHub, rồi bấm đúp **`Chay Bao Cao Giao Ban.cmd`**. Chọn thư mục `.lan-trial` đã sao lưu hoặc thư mục dự án chứa nó. Lần đầu cần Internet để npm tải thư viện nếu máy chưa có sẵn. Nút tự khôi phục dữ liệu, cập nhật đường dẫn MySQL và build giao diện khi cần.
+2. **Trên máy mới**, cài Node.js 24, tải và giải nén dự án từ GitHub. Mở PowerShell tại thư mục gốc và chạy `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\lan-trial\launch.ps1`. Chọn thư mục `.lan-trial` đã sao lưu hoặc thư mục dự án chứa nó. Lần đầu cần Internet để npm tải thư viện nếu máy chưa có sẵn. Trình chạy tự khôi phục dữ liệu, cập nhật đường dẫn MySQL và build giao diện khi cần.
 3. Nếu có nhiều địa chỉ IPv4, chọn mạng bệnh viện theo danh sách. Sau khi cửa sổ hiện `LAN web listening`, mở địa chỉ được hiển thị và đăng nhập bằng tài khoản cũ. Các khoa dùng cùng địa chỉ nếu mạng bệnh viện cho phép TCP `3017`.
-4. Những lần sau, bấm đúp nút để chạy với dữ liệu đã có. Giữ cửa sổ mở khi các khoa cần truy cập. Dùng lệnh `stop` ở bước 1 để tắt trước khi sao lưu tiếp.
+4. Những lần sau, dùng lại lệnh ở bước 2 để chạy với dữ liệu đã có. Giữ cửa sổ mở khi các khoa cần truy cập. Dùng lệnh `stop` ở bước 1 để tắt trước khi sao lưu tiếp.
 
 Báo cáo đã nộp, hình ảnh và tài khoản được khôi phục theo thời điểm sao lưu. Hai máy lưu dữ liệu riêng sau khi chuyển. Nếu thư mục dự án trên máy mới đã chứa một bản `.lan-trial`, hãy giải nén mã nguồn vào một thư mục khác để khôi phục.
 

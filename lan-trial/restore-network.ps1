@@ -1,0 +1,93 @@
+﻿param([guid] $EnableFirewallFor = [guid]::Empty, [string] $NodePath)
+
+function Get-RestoreLanAddresses {
+    foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
+        foreach ($address in Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue) {
+            if (!$address.SkipAsSource -and $address.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+                [pscustomobject]@{ Interface = $adapter.Name; Id = [guid] $adapter.InterfaceGuid; Address = $address.IPAddress }
+            }
+        }
+    }
+}
+
+function Select-RestoreLanAddress {
+    $addresses = @(Get-RestoreLanAddresses)
+    if (!$addresses.Count) { throw 'Chưa tìm thấy IPv4 nội bộ trên Wi-Fi hoặc Ethernet. Hãy kết nối mạng rồi chạy lại.' }
+    if ($addresses.Count -eq 1) { return $addresses[0] }
+
+    Write-Host 'Máy đang kết nối nhiều mạng. Chọn mạng mà các khoa sẽ dùng.'
+    for ($index = 0; $index -lt $addresses.Count; $index++) {
+        Write-Host ('{0}. {1} - {2}' -f ($index + 1), $addresses[$index].Interface, $addresses[$index].Address)
+    }
+    $number = 0
+    do {
+        $answer = Read-Host 'Nhập số tương ứng'
+        if (!$answer) { throw 'Chưa chọn mạng LAN.' }
+    } until ([int]::TryParse($answer, [ref] $number) -and $number -ge 1 -and $number -le $addresses.Count)
+    return $addresses[$number - 1]
+}
+
+function Update-RestoreCertificate([string] $restore, [string] $ip) {
+    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+    Import-Module (Join-Path $PSHOME 'Modules\PKI\PKI.psd1')
+    $tls = Join-Path $restore '.lan-trial\office-tls'
+    $hostname = Join-Path $tls 'hostname.txt'
+    $pfx = Join-Path $tls 'server.pfx'
+    if (!(Test-Path -LiteralPath (Join-Path $tls 'passphrase.txt') -PathType Leaf)) {
+        throw 'Chưa thiết lập HTTPS cho bản khôi phục trên máy này.'
+    }
+    $secret = [IO.File]::ReadAllText((Join-Path $tls 'passphrase.txt')).Trim()
+    $password = ConvertTo-SecureString $secret -AsPlainText -Force
+    if ((Test-Path -LiteralPath $pfx) -and (Test-Path -LiteralPath $hostname) -and
+        [IO.File]::ReadAllText($hostname).Trim() -eq $ip) {
+        $leaf = (Get-PfxData -FilePath $pfx -Password $password).EndEntityCertificates[0]
+        if ($leaf.NotAfter -gt (Get-Date).AddDays(14)) { return }
+    }
+
+    $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $restore 'giao-ban-lan-ca.cer'))
+    $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($ca.Thumbprint)" -ErrorAction SilentlyContinue
+    if (!$signer -or !$signer.HasPrivateKey -or $signer.NotAfter -le (Get-Date).AddDays(14)) {
+        throw 'Không tìm thấy khóa ký CA còn hiệu lực trong tài khoản Windows này. Hãy dùng tài khoản đã thiết lập HTTPS hoặc cấp lại CA cho máy chủ này.'
+    }
+
+    Write-Host "Đang cấp chứng chỉ HTTPS cho $ip bằng CA hiện tại."
+    $expiry = (Get-Date).AddDays(365)
+    if ($signer.NotAfter -lt $expiry) { $expiry = $signer.NotAfter }
+    $leaf = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ip" -Signer $signer `
+        -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' `
+        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip")
+    $tempPfx = Join-Path $tls ('server-' + [guid]::NewGuid().ToString('N') + '.pfx')
+    try {
+        Export-PfxCertificate -Cert $leaf -FilePath $tempPfx -Password $password | Out-Null
+        Move-Item -LiteralPath $tempPfx -Destination $pfx -Force
+        [IO.File]::WriteAllText($hostname, $ip)
+    } finally {
+        if (Test-Path -LiteralPath $tempPfx) { Remove-Item -LiteralPath $tempPfx }
+    }
+}
+
+function Get-RestoreFirewallName([guid] $adapter) { 'GiaoBan-Restore-LAN-3019-' + $adapter.ToString('N') }
+
+function Test-RestoreFirewall($network, [string] $node) {
+    $rule = Get-NetFirewallRule -Name (Get-RestoreFirewallName $network.Id) -ErrorAction SilentlyContinue
+    if (!$rule -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Profile -ne 'Any') { return $false }
+    $ports = $rule | Get-NetFirewallPortFilter
+    $addresses = $rule | Get-NetFirewallAddressFilter
+    return ($ports.Protocol -eq 'TCP' -and $ports.LocalPort -eq '3019' -and
+        $addresses.RemoteAddress -eq 'LocalSubnet4' -and ($rule | Get-NetFirewallInterfaceFilter).InterfaceAlias -eq $network.Interface -and
+        ($rule | Get-NetFirewallApplicationFilter).Program -eq $node)
+}
+
+if ($EnableFirewallFor -ne [guid]::Empty) {
+    $ErrorActionPreference = 'Stop'
+    $network = Get-RestoreLanAddresses | Where-Object Id -eq $EnableFirewallFor | Select-Object -First 1
+    if (!$network -or !(Test-Path -LiteralPath $NodePath -PathType Leaf) -or (Split-Path -Leaf $NodePath) -ne 'node.exe') {
+        throw 'Không xác minh được card mạng LAN hoặc đường dẫn Node.js.'
+    }
+    if (!(Test-RestoreFirewall $network $NodePath)) {
+        $name = Get-RestoreFirewallName $network.Id
+        if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $name }
+        New-NetFirewallRule -Name $name -DisplayName 'Giao ban noi bo HTTPS 3019' -Direction Inbound -Action Allow `
+            -Protocol TCP -LocalPort 3019 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
+    }
+}

@@ -1,6 +1,7 @@
 @echo off
+chcp 65001 >nul
 title Chay Bao Cao Giao Ban
-powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0lan-trial\launch.ps1"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0lan-trial\launch-restore.ps1"
 set "launch_exit=%errorlevel%"
-if not "%launch_exit%"=="0" pause
+pause >nul
 exit /b %launch_exit%

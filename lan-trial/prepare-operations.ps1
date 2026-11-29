@@ -1,18 +1,9 @@
 ﻿$operationsNode = 'node-v24.18.0-win-x64'
 
-function Show-OperationsSetupStep([int] $step, [string] $label) {
-    $script:operationsSetupStep = "Bước $step/5 - $label"
-    $done = ($step - 1) * 4
-    $bar = ('#' * $done) + ('.' * (20 - $done))
-    Write-Host ""
-    Write-Host ("  [{0}] {1,3}%   [{2}/5] {3}" -f $bar, ($done * 5), $step, $label) -ForegroundColor Cyan
-}
-
 function Show-OperationsSetupResult([bool] $alreadyPrepared) {
     $result = if ($alreadyPrepared) { 'Máy này đã Setup Giao ban.' } else { 'Setup thành công.' }
-    $next = 'Bấm đúp Chay Bao Cao Giao Ban.cmd để khởi động dịch vụ.'
-    Write-Host ""
-    Write-Host "  [####################] 100%   $result" -ForegroundColor Green
+    $next = 'Chọn [2] Chạy Báo Cáo Giao Ban trong menu để khởi động dịch vụ.'
+    Write-GiaoBanComplete $result
     Write-Host "  $next"
     if ([Environment]::UserInteractive -and ![Console]::IsInputRedirected) {
         try {
@@ -201,7 +192,7 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
     }
     try {
         Install-OperationsPackages $stage $node -Client
-        Show-OperationsSetupStep 5 'Khởi tạo MySQL và tài khoản'
+        Write-GiaoBanStep 5 5 'Khởi tạo MySQL và tài khoản'
         Write-Host 'Đang tạo MySQL cục bộ và tài khoản quản trị cho kho trống...'
         & $node (Join-Path $stage 'lan-trial/run.cjs') init $mysql
         if ($LASTEXITCODE -ne 0) { throw 'Không khởi tạo được MySQL cục bộ.' }
@@ -237,9 +228,8 @@ function Test-OperationsPackages([string] $runtime, [string] $node) {
 
 function Prepare-OperationsProject([string] $project, [string] $runtime) {
     Write-Host ""
-    Write-Host '  SETUP BÁO CÁO GIAO BAN' -ForegroundColor White
     Write-Host '  Tiến độ tính theo số bước đã hoàn tất.' -ForegroundColor Gray
-    Show-OperationsSetupStep 1 'Kiểm tra máy và thư mục dự án'
+    Write-GiaoBanStep 1 5 'Kiểm tra máy và thư mục dự án'
     if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
     $installed = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf
     if (!$installed -and (Test-Path -LiteralPath $runtime)) {
@@ -249,7 +239,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         Where-Object Port -in 3019, 33319)) { throw 'Cổng 3019 hoặc 33319 đang được dùng. Hãy dừng đúng bản Giao ban trước khi cài kho mới.' }
 
     $changed = !$installed
-    Show-OperationsSetupStep 2 'Chuẩn bị Node.js và npm'
+    Write-GiaoBanStep 2 5 'Chuẩn bị Node.js và npm'
     $node = Find-OperationsNode $project
     if (!$node) {
         $node = Get-OperationsZip $project $operationsNode "https://nodejs.org/dist/v24.18.0/$operationsNode.zip" `
@@ -260,7 +250,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         Write-Host '  Node.js và npm đã có sẵn.'
     }
 
-    Show-OperationsSetupStep 3 'Kiểm tra MySQL và Visual C++'
+    Write-GiaoBanStep 3 5 'Kiểm tra MySQL và Visual C++'
     if ($installed) {
         $config = Read-OperationsConfig $runtime $node
         $mysql = $config.executable
@@ -272,7 +262,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
             & (Join-Path $runtime 'Use-LocalMySql.ps1') -Mysqld $mysql
             $changed = $true
         }
-        Show-OperationsSetupStep 4 'Kiểm tra thư viện và giao diện'
+        Write-GiaoBanStep 4 5 'Kiểm tra thư viện và giao diện'
         if (!(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
             Install-OperationsPackages $runtime $node -Client
             $changed = $true
@@ -282,11 +272,11 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         } else {
             Write-Host '  Thư viện và giao diện đã có sẵn.'
         }
-        Show-OperationsSetupStep 5 'Kiểm tra cấu hình dữ liệu'
+        Write-GiaoBanStep 5 5 'Kiểm tra cấu hình dữ liệu'
     } else {
         $mysql = Get-OperationsMySql $project
         [void](Confirm-OperationsMySql $mysql $project)
-        Show-OperationsSetupStep 4 'Cài thư viện và dựng giao diện'
+        Write-GiaoBanStep 4 5 'Cài thư viện và dựng giao diện'
         Initialize-OperationsRuntime $project $runtime $node $mysql
         Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $runtime\.lan-trial\ops-logins.json."
     }

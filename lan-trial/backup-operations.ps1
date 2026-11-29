@@ -54,22 +54,33 @@ function Write-OperationsBackupZip([string] $runtime, [string] $stage, [string] 
     $state = Join-Path $runtime '.lan-trial'
     $manifest = Join-Path $stage 'backup.json'
     $zip = Join-Path $stage 'payload.zip'
+    $files = @(Get-OperationsBackupFiles (Join-Path $state 'mysql-data'))
+    $showProgress = ![Console]::IsOutputRedirected
     [IO.File]::WriteAllText($manifest, (@{ format = 1; mysql = $version; database = 'hospital_report_restore_ops' } | ConvertTo-Json -Compress))
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $manifest, 'backup.json')
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $state 'config.json'), 'config.json')
-        Get-OperationsBackupFiles (Join-Path $state 'mysql-data') | ForEach-Object {
-            $name = $_.FullName.Substring($state.Length + 1).Replace('\','/')
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $name)
+        for ($index = 0; $index -lt $files.Count; $index++) {
+            $item = $files[$index]
+            $name = $item.FullName.Substring($state.Length + 1).Replace('\','/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item.FullName, $name)
+            if ($showProgress) {
+                $done = $index + 1
+                Write-Progress -Activity 'Đóng gói MySQL' -Status "$done/$($files.Count) tệp" -PercentComplete (100 * $done / $files.Count)
+            }
         }
-    } finally { $archive.Dispose() }
+    } finally {
+        $archive.Dispose()
+        if ($showProgress) { Write-Progress -Activity 'Đóng gói MySQL' -Completed }
+    }
     return $zip
 }
 
 function Expand-OperationsBackupZip([string] $zip, [string] $destination) {
     $root = [IO.Path]::GetFullPath($destination)
     $items = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $showProgress = ![Console]::IsOutputRedirected
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         [long] $bytes = 0
@@ -84,13 +95,21 @@ function Expand-OperationsBackupZip([string] $zip, [string] $destination) {
         }
         $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
         if ($bytes -gt ($drive.AvailableFreeSpace - 64MB)) { throw 'Ổ đĩa không đủ chỗ để nhập bản sao lưu.' }
+        $done = 0
         foreach ($entry in $archive.Entries) {
             $target = [IO.Path]::GetFullPath((Join-Path $root $entry.FullName))
             if (!$target.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw 'Tệp sao lưu vượt ra khỏi thư mục tạm.' }
             [IO.Directory]::CreateDirectory((Split-Path $target -Parent)) | Out-Null
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
+            $done++
+            if ($showProgress) {
+                Write-Progress -Activity 'Giải nén dữ liệu' -Status "$done/$($archive.Entries.Count) tệp" -PercentComplete (100 * $done / $archive.Entries.Count)
+            }
         }
-    } finally { $archive.Dispose() }
+    } finally {
+        $archive.Dispose()
+        if ($showProgress) { Write-Progress -Activity 'Giải nén dữ liệu' -Completed }
+    }
 }
 
 function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $stage, [string] $node, $current) {
@@ -117,8 +136,12 @@ function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $
     [IO.File]::WriteAllText((Join-Path $state 'initialized'), 'ready')
     Remove-Item -LiteralPath (Join-Path $state 'backup.json')
 
+    Write-GiaoBanStep 3 4 'Xác nhận và kiểm tra bản MySQL'
     Write-Host 'Thao tác sẽ dừng dịch vụ và thay dữ liệu đang dùng. Dữ liệu cũ vẫn được giữ riêng trên máy này.'
-    if ((Read-Host 'Gõ C để xác nhận nhập bản sao lưu') -ne 'C') { return }
+    if ((Read-Host 'Gõ C để xác nhận nhập bản sao lưu') -ne 'C') {
+        Write-Host 'Đã hủy nhập bản sao lưu.' -ForegroundColor Yellow
+        return
+    }
     [void](Stop-OperationsForBackup $runtime $node -Confirmed)
     $runnerFolder = Join-Path $candidate 'lan-trial'
     [IO.Directory]::CreateDirectory($runnerFolder) | Out-Null
@@ -128,6 +151,7 @@ function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $
     & $node (Join-Path $runnerFolder 'run.cjs') verify-store
     if ($LASTEXITCODE -ne 0) { throw 'Bản MySQL trong tệp không qua kiểm tra. Dữ liệu đang dùng chưa được thay.' }
 
+    Write-GiaoBanStep 4 4 'Chuyển sang dữ liệu đã kiểm tra'
     $currentState = Join-Path ([IO.Path]::GetFullPath($runtime)) '.lan-trial'
     $before = Join-Path $runtime ('.lan-trial-before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
     $tls = Join-Path $currentState 'office-tls'
@@ -137,7 +161,8 @@ function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $
         [IO.Directory]::Move($before, $currentState)
         throw
     }
-    Write-Host 'Đã nhập bản sao lưu. Bấm Chay Bao Cao Giao Ban.cmd và đăng nhập bằng tài khoản của bản sao lưu.' -ForegroundColor Green
+    Write-GiaoBanComplete 'Đã nhập bản sao lưu'
+    Write-Host 'Chọn [2] để chạy dịch vụ và đăng nhập bằng tài khoản của bản sao lưu.'
     Write-Host "Dữ liệu cũ được giữ tại $before"
 }
 
@@ -152,13 +177,14 @@ function Get-OperationsBackupPassword([string] $message) {
 }
 
 function Run-OperationsBackup([string] $project, [string] $runtime, [switch] $Import) {
+    Write-GiaoBanStep 1 4 'Chọn tệp và nhập mật khẩu'
     if (!(Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf)) {
-        throw 'Hãy bấm Setup du an.cmd trước khi sao lưu hoặc nhập dữ liệu.'
+        throw 'Hãy chọn [1] Setup dự án trước khi sao lưu hoặc nhập dữ liệu.'
     }
     $node = Find-OperationsNode $project
-    if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
+    if (!$node) { throw 'Thiếu Node.js. Hãy chọn [1] Setup dự án.' }
     $config = Read-OperationsConfig $runtime $node
-    if (!(Test-OperationsPackages $runtime $node)) { throw 'Thiếu thư viện. Hãy bấm Setup du an.cmd.' }
+    if (!(Test-OperationsPackages $runtime $node)) { throw 'Thiếu thư viện. Hãy chọn [1] Setup dự án.' }
     $version = Get-OperationsMysqlVersion $config.executable
     Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
     $dialog = if ($Import) { [Windows.Forms.OpenFileDialog]::new() } else { [Windows.Forms.SaveFileDialog]::new() }
@@ -166,7 +192,10 @@ function Run-OperationsBackup([string] $project, [string] $runtime, [switch] $Im
         $dialog.Filter = 'Bản sao lưu Giao ban (*.giaoban)|*.giaoban'
         $dialog.DefaultExt = 'giaoban'
         if (!$Import) { $dialog.FileName = 'GiaoBan-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.giaoban' }
-        if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return }
+        if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) {
+            Write-Host 'Đã hủy thao tác.' -ForegroundColor Yellow
+            return
+        }
         $file = $dialog.FileName
     } finally { $dialog.Dispose() }
     if ([IO.Path]::GetExtension($file) -ine '.giaoban') { throw 'Hãy chọn tên tệp có phần mở rộng .giaoban.' }
@@ -182,19 +211,25 @@ function Run-OperationsBackup([string] $project, [string] $runtime, [switch] $Im
     $stage = New-OperationsBackupStage $runtime
     try {
         if ($Import) {
-            Write-Host 'Đang giải mã và kiểm tra tệp sao lưu...'
+            Write-GiaoBanStep 2 4 'Giải mã và kiểm tra tệp sao lưu'
             $zip = Join-Path $stage 'payload.zip'
             $password | & $node $backupCrypto decrypt $file $zip
             if ($LASTEXITCODE -ne 0) { throw 'Sai mật khẩu, tệp đã hỏng hoặc không phải bản sao lưu Giao ban.' }
             Import-OperationsBackupZip $zip $runtime $stage $node $config
         } else {
-            if (!(Stop-OperationsForBackup $runtime $node)) { return }
-            Write-Host 'Đang đóng gói và mã hóa dữ liệu MySQL cục bộ...'
+            Write-GiaoBanStep 2 4 'Xác nhận và đợi MySQL dừng'
+            if (!(Stop-OperationsForBackup $runtime $node)) {
+                Write-Host 'Đã hủy sao lưu.' -ForegroundColor Yellow
+                return
+            }
+            Write-GiaoBanStep 3 4 'Đóng gói dữ liệu MySQL cục bộ'
             $zip = Write-OperationsBackupZip $runtime $stage $version
+            Write-GiaoBanStep 4 4 'Mã hóa và ghi tệp sao lưu'
             $password | & $node $backupCrypto encrypt $zip $file
             if ($LASTEXITCODE -ne 0) { throw 'Không ghi được bản sao lưu mã hóa.' }
-            Write-Host "Đã tạo bản sao lưu tại $file" -ForegroundColor Green
-            Write-Host 'Giữ mật khẩu ở nơi riêng. Bấm Chay Bao Cao Giao Ban.cmd khi muốn bật lại dịch vụ.'
+            Write-GiaoBanComplete 'Đã tạo bản sao lưu'
+            Write-Host $file
+            Write-Host 'Giữ mật khẩu ở nơi riêng. Chọn [2] khi muốn bật lại dịch vụ.'
         }
     } finally {
         $password = $null

@@ -1,4 +1,4 @@
-﻿param([switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
+﻿param([switch] $Menu, [switch] $Start, [switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
 
 $ErrorActionPreference = 'Stop'
 if (!$Tray) {
@@ -9,6 +9,7 @@ if (!$Tray) {
 }
 $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
 . $networkScript
+. (Join-Path $PSScriptRoot 'terminal-ui.ps1')
 . (Join-Path $PSScriptRoot 'prepare-operations.ps1')
 $webPort = 3019
 $project = Split-Path -Parent $PSScriptRoot
@@ -113,7 +114,7 @@ function Show-RestoreTray {
             if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }
             try {
                 $node = Find-OperationsNode $project
-                if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
+                if (!$node) { throw 'Thiếu Node.js. Hãy mở Khởi động và chọn [1] Setup dự án.' }
                 $shutdown.Process = Start-Process -FilePath $node -ArgumentList @($runner, 'stop') `
                     -WorkingDirectory $restore -WindowStyle Hidden -PassThru
                 & $refresh
@@ -138,17 +139,19 @@ function Show-RestoreTray {
 }
 
 function Open-RestoredReport {
+    Write-GiaoBanStep 1 4 'Kiểm tra chương trình và MySQL cục bộ'
     if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
-        throw 'Máy này chưa Setup Giao ban. Hãy bấm Setup du an.cmd trước.'
+        throw 'Máy này chưa Setup Giao ban. Hãy chọn [1] Setup dự án trước.'
     }
     $node = Find-OperationsNode $project
-    if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
+    if (!$node) { throw 'Thiếu Node.js. Hãy chọn [1] Setup dự án.' }
     $config = Read-OperationsConfig $restore $node
     if (!$config.executable -or !(Test-Path -LiteralPath $config.executable -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $restore 'client\dist\index.html') -PathType Leaf) -or
         !(Test-OperationsPackages $restore $node)) {
-        throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy bấm Setup du an.cmd.'
+        throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy chọn [1] Setup dự án.'
     }
+    Write-GiaoBanStep 2 4 'Chọn mạng và chuẩn bị HTTPS'
     $network = Select-RestoreLanAddress
     $ip = $network.Address
     Set-Location -LiteralPath $restore
@@ -190,20 +193,29 @@ function Open-RestoredReport {
             Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
         }
 
-        Write-Host 'Đang khởi động MySQL cục bộ 127.0.0.1:33319 và web Giao ban từ dữ liệu đã khôi phục...'
+        Write-GiaoBanStep 3 4 'Khởi động MySQL và web Giao ban'
+        Write-Host 'Đang đợi MySQL cục bộ 127.0.0.1:33319 và web HTTPS sẵn sàng...'
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'
         $errorLog = Join-Path $restore '.lan-trial\launcher-errors.log'
         $service = Start-Process -FilePath $node -ArgumentList @($runner, 'start', $ip) -WorkingDirectory $restore `
             -WindowStyle Hidden -RedirectStandardOutput $webLog -RedirectStandardError $errorLog -PassThru
         $deadline = (Get-Date).AddSeconds(80)
+        $started = Get-Date
+        $showWait = ![Console]::IsOutputRedirected
         while (!(Test-WebListener $ip)) {
             if ($service.HasExited) { throw "Giao ban dừng khi khởi động. Xem $errorLog và .lan-trial\mysql.log." }
             if ((Get-Date) -ge $deadline) { throw "Giao ban chưa mở cổng $webPort. Xem $errorLog và .lan-trial\mysql.log." }
+            if ($showWait) {
+                $elapsed = [int]((Get-Date) - $started).TotalSeconds
+                Write-Progress -Activity 'Khởi động Giao ban' -Status "Đang đợi dịch vụ · $elapsed giây"
+            }
             Start-Sleep -Milliseconds 500
         }
+        if ($showWait) { Write-Progress -Activity 'Khởi động Giao ban' -Completed }
     } else {
-        Write-Host 'Giao ban đã chạy. Đang kiểm tra web HTTPS và MySQL cục bộ...'
+        Write-GiaoBanStep 3 4 'Kiểm tra web và MySQL đang chạy'
     }
+    Write-GiaoBanStep 4 4 'Xác minh HTTPS và chuẩn bị mở trình duyệt'
     & $node -e $probe $url
     if ($LASTEXITCODE -ne 0) { throw "Chưa xác minh được HTTPS tại $url." }
 
@@ -219,7 +231,7 @@ function Open-RestoredReport {
             )
             if ($firewall.ExitCode -ne 0 -or !(Test-RestoreFirewall $network $node)) { throw 'Firewall chưa được xác minh.' }
         } catch {
-            Write-Warning 'Giao ban đã chạy trên máy này. Windows chưa xác nhận mở cổng LAN. Bấm Chạy Báo Cáo Giao Ban lại và đồng ý ở hộp thoại UAC.'
+            Write-Warning 'Giao ban đã chạy trên máy này. Windows chưa xác nhận mở cổng LAN. Chọn [2] lần nữa và đồng ý ở hộp thoại UAC.'
         }
     }
     Write-Host 'MySQL cục bộ đã sẵn sàng.' -ForegroundColor Green
@@ -231,7 +243,13 @@ function Open-RestoredReport {
         '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Tray'
     )
     Start-Process $url
-    Write-Host 'Có thể đóng cửa sổ này hoặc nhấn phím bất kỳ. Dịch vụ vẫn chạy nền. Xem biểu tượng Giao ban cạnh đồng hồ hoặc trong mục ^.'
+    Write-GiaoBanComplete 'Web HTTPS đã sẵn sàng'
+    Write-Host 'Dịch vụ chạy nền. Dùng biểu tượng Giao ban cạnh đồng hồ hoặc trong mục ^ để dừng.'
+}
+
+if ($Menu) {
+    Show-GiaoBanMenu $PSCommandPath $restore
+    exit 0
 }
 
 if ($Tray) {
@@ -248,20 +266,17 @@ try {
     if ($Backup -or $RestoreBackup) {
         . (Join-Path $PSScriptRoot 'backup-operations.ps1')
         Run-OperationsBackup $project $restore -Import:$RestoreBackup
-        Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
     } elseif ($Setup) {
         Prepare-OperationsProject $project $restore
     } else {
         Open-RestoredReport
     }
 } catch {
-    if ($Setup) {
-        $stage = if ($script:operationsSetupStep) { " · $script:operationsSetupStep" } else { '' }
-        Write-Host ""
-        Write-Host "  SETUP CHƯA HOÀN TẤT$stage" -ForegroundColor Red
-    }
+    $stage = if ($script:giaoBanCurrentStep) { " · $script:giaoBanCurrentStep" } else { '' }
+    $failure = if ($Setup) { 'SETUP CHƯA HOÀN TẤT' } else { 'CHƯA HOÀN TẤT' }
+    Write-Host ""
+    Write-Host "  $failure$stage" -ForegroundColor Red
     [Console]::Error.WriteLine($_.Exception.Message)
-    Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
     exit 1
 } finally {
     if ($ownsLock) { $launchLock.ReleaseMutex() }

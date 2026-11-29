@@ -1,5 +1,31 @@
 ﻿$operationsNode = 'node-v24.18.0-win-x64'
 
+function Show-OperationsSetupStep([int] $step, [string] $label) {
+    $script:operationsSetupStep = "Bước $step/5 - $label"
+    $done = ($step - 1) * 4
+    $bar = ('#' * $done) + ('.' * (20 - $done))
+    Write-Host ""
+    Write-Host ("  [{0}] {1,3}%   [{2}/5] {3}" -f $bar, ($done * 5), $step, $label) -ForegroundColor Cyan
+}
+
+function Show-OperationsSetupResult([bool] $alreadyPrepared) {
+    $result = if ($alreadyPrepared) { 'Máy này đã Setup Giao ban.' } else { 'Setup thành công.' }
+    $next = 'Bấm đúp Chay Bao Cao Giao Ban.cmd để khởi động dịch vụ.'
+    Write-Host ""
+    Write-Host "  [####################] 100%   $result" -ForegroundColor Green
+    Write-Host "  $next"
+    if ([Environment]::UserInteractive -and ![Console]::IsInputRedirected) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            [void][Windows.Forms.MessageBox]::Show("$result`n`n$next", 'Setup Giao ban',
+                [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Information)
+        } catch {
+            Write-Host 'Kết quả Setup đã được hiển thị trong cửa sổ này.'
+            [void](Read-Host 'Nhấn Enter để đóng')
+        }
+    }
+}
+
 function Get-OperationsSha256([string] $path) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
@@ -28,7 +54,7 @@ function Get-OperationsZip([string] $project, [string] $package, [string] $url, 
         Write-Host "Đang tải $package..."
         $download = "$zip.part"
         try {
-            $ProgressPreference = 'SilentlyContinue'
+            $ProgressPreference = 'Continue'
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $download
             if ((Get-OperationsSha256 $download) -ne $sha256) {
                 throw "Không xác minh được gói $package đã tải."
@@ -68,7 +94,7 @@ function Get-OperationsMySql([string] $project) {
 function Confirm-OperationsMySql([string] $mysql, [string] $project) {
     $version = $null
     try { $version = & $mysql --no-defaults --version } catch {}
-    if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return }
+    if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return $false }
     $vc = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
     if (!$vc -or $vc.Installed -ne 1 -or $vc.Minor -lt 29) {
         $folder = Join-Path $project '.lan-trial'
@@ -87,7 +113,7 @@ function Confirm-OperationsMySql([string] $mysql, [string] $project) {
         if ($setup.ExitCode -notin 0, 3010) { throw "Microsoft Visual C++ cài không thành công (mã $($setup.ExitCode))." }
         if ($setup.ExitCode -eq 3010) { throw 'Windows yêu cầu khởi động lại sau khi cài Visual C++. Sau đó bấm Setup lại.' }
         $version = & $mysql --no-defaults --version
-        if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return }
+        if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return $true }
     }
     throw 'Không chạy được MySQL Community 8.4. Kiểm tra gói MySQL hoặc Visual C++ trên Windows rồi bấm Setup lại.'
 }
@@ -100,13 +126,16 @@ function Install-OperationsPackages([string] $runtime, [string] $node, [switch] 
     Push-Location -LiteralPath $runtime
     try {
         $env:Path = "$bin;$previousPath"
-        & $npm ci --ignore-scripts
+        Write-Host '  Đang cài thư viện máy chủ...'
+        & $npm ci --ignore-scripts --no-audit --no-fund --loglevel error
         if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện máy chủ. Hãy kiểm tra Internet và thử lại.' }
         if ($Client) {
-            & $npm --prefix client ci --ignore-scripts
+            Write-Host '  Đang cài thư viện giao diện...'
+            & $npm --prefix client ci --ignore-scripts --no-audit --no-fund --loglevel error
             if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện giao diện. Hãy kiểm tra Internet và thử lại.' }
             $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
-            & $npm run build
+            Write-Host '  Đang dựng giao diện Giao ban...'
+            & $npm --prefix client run build --silent -- --logLevel warn
             if ($LASTEXITCODE -ne 0) { throw 'Không tạo được giao diện Giao ban.' }
         }
     } finally {
@@ -172,6 +201,7 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
     }
     try {
         Install-OperationsPackages $stage $node -Client
+        Show-OperationsSetupStep 5 'Khởi tạo MySQL và tài khoản'
         Write-Host 'Đang tạo MySQL cục bộ và tài khoản quản trị cho kho trống...'
         & $node (Join-Path $stage 'lan-trial/run.cjs') init $mysql
         if ($LASTEXITCODE -ne 0) { throw 'Không khởi tạo được MySQL cục bộ.' }
@@ -206,6 +236,10 @@ function Test-OperationsPackages([string] $runtime, [string] $node) {
 }
 
 function Prepare-OperationsProject([string] $project, [string] $runtime) {
+    Write-Host ""
+    Write-Host '  SETUP BÁO CÁO GIAO BAN' -ForegroundColor White
+    Write-Host '  Tiến độ tính theo số bước đã hoàn tất.' -ForegroundColor Gray
+    Show-OperationsSetupStep 1 'Kiểm tra máy và thư mục dự án'
     if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
     $installed = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf
     if (!$installed -and (Test-Path -LiteralPath $runtime)) {
@@ -214,33 +248,52 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
     if (!$installed -and ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object Port -in 3019, 33319)) { throw 'Cổng 3019 hoặc 33319 đang được dùng. Hãy dừng đúng bản Giao ban trước khi cài kho mới.' }
 
+    $changed = !$installed
+    Show-OperationsSetupStep 2 'Chuẩn bị Node.js và npm'
     $node = Find-OperationsNode $project
     if (!$node) {
         $node = Get-OperationsZip $project $operationsNode "https://nodejs.org/dist/v24.18.0/$operationsNode.zip" `
             '0AE68406B42D7725661DA979B1403EC9926DA205C6770827F33AAC9D8F26E821' 'node.exe'
         if (!(Find-OperationsNode $project)) { throw 'Gói Node.js thiếu npm hoặc không chạy được.' }
+        $changed = $true
+    } else {
+        Write-Host '  Node.js và npm đã có sẵn.'
     }
 
+    Show-OperationsSetupStep 3 'Kiểm tra MySQL và Visual C++'
     if ($installed) {
         $config = Read-OperationsConfig $runtime $node
         $mysql = $config.executable
         if (!$mysql -or !(Test-Path -LiteralPath $mysql -PathType Leaf)) {
             $mysql = Get-OperationsMySql $project
         }
-        Confirm-OperationsMySql $mysql $project
+        if (Confirm-OperationsMySql $mysql $project) { $changed = $true }
         if ($mysql -ne $config.executable) {
             & (Join-Path $runtime 'Use-LocalMySql.ps1') -Mysqld $mysql
+            $changed = $true
         }
+        Show-OperationsSetupStep 4 'Kiểm tra thư viện và giao diện'
         if (!(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
             Install-OperationsPackages $runtime $node -Client
+            $changed = $true
         } elseif (!(Test-OperationsPackages $runtime $node)) {
             Install-OperationsPackages $runtime $node
+            $changed = $true
+        } else {
+            Write-Host '  Thư viện và giao diện đã có sẵn.'
         }
+        Show-OperationsSetupStep 5 'Kiểm tra cấu hình dữ liệu'
     } else {
         $mysql = Get-OperationsMySql $project
-        Confirm-OperationsMySql $mysql $project
+        [void](Confirm-OperationsMySql $mysql $project)
+        Show-OperationsSetupStep 4 'Cài thư viện và dựng giao diện'
         Initialize-OperationsRuntime $project $runtime $node $mysql
         Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $runtime\.lan-trial\ops-logins.json."
     }
-    Write-Host 'Setup hoàn tất. Nhấn phím bất kỳ để đóng, rồi bấm đúp Chay Bao Cao Giao Ban.cmd.' -ForegroundColor Green
+    [void](Read-OperationsConfig $runtime $node)
+    if (!(Test-OperationsPackages $runtime $node) -or
+        !(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
+        throw 'Setup chưa tạo đủ thư viện hoặc giao diện.'
+    }
+    Show-OperationsSetupResult (!$changed)
 }

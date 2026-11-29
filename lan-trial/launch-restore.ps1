@@ -241,6 +241,11 @@ try {
     if (!$ownsLock) { throw 'Một cửa sổ Setup hoặc khởi động Giao ban đang chạy.' }
     if ($Setup) { Prepare-OperationsProject $project $restore } else { Open-RestoredReport }
 } catch {
+    if ($Setup) {
+        $stage = if ($script:operationsSetupStep) { " · $script:operationsSetupStep" } else { '' }
+        Write-Host ""
+        Write-Host "  SETUP CHƯA HOÀN TẤT$stage" -ForegroundColor Red
+    }
     [Console]::Error.WriteLine($_.Exception.Message)
     Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
     exit 1

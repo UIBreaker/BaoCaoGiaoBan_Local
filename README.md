@@ -6,10 +6,9 @@ Checkout này được xuất có chọn lọc từ commit `07476dc` của `hosp
 
 ### Cài và mở Giao ban trên Windows
 
-Máy chủ dùng Windows 64-bit và Node.js 24 LTS. Sau khi giải nén mã nguồn, bấm đúp **`Chay Bao Cao Giao Ban.cmd`**.
-
-- Chọn **1** để cài máy chủ trống. Lần đầu cần Internet để tải MySQL Community 8.4.13 và các thư viện đã khóa phiên bản. Nút tạo MySQL cục bộ, 12 tài khoản khoa và tài khoản quản trị `Khnv`, rồi mở Giao ban. Mật khẩu ban đầu nằm trong `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ.
-- Chọn **2** nếu cần giữ dữ liệu máy cũ. Dừng dịch vụ trên máy cũ rồi chép riêng `build\restore-ops` qua phương tiện mã hóa, gồm cả thư mục ẩn `.lan-trial`. Khi chép sang máy Windows mới, bỏ qua `.lan-trial\office-tls` để nút cấp CA và chứng chỉ mới. Đặt bản sao dưới thư mục mã nguồn rồi bấm lại nút. Giữ các bản sao và thông tin đăng nhập ngoài GitHub.
+1. Giải nén mã nguồn trên Windows 64-bit. Nếu cần giữ dữ liệu máy cũ, dừng dịch vụ ở máy cũ rồi chép thẳng `build\restore-ops` dưới thư mục mã nguồn ở máy mới qua phương tiện mã hóa. Giữ thư mục ẩn `.lan-trial` và bỏ qua `.lan-trial\office-tls` để máy mới tạo chứng chỉ riêng. Giữ bản sao và mật khẩu ngoài GitHub.
+2. Bấm đúp **`Setup du an.cmd`**. Lần đầu cần Internet. Setup dùng Node.js 24 có sẵn hoặc tải Node.js kèm npm, tải MySQL Community 8.4.13 và chuẩn bị thư viện. Nếu máy thiếu Microsoft Visual C++ cho MySQL, Setup tải bộ cài Microsoft và Windows sẽ xin quyền. Setup giữ bản dữ liệu đã chép. Với bản cài mới, Setup tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị `Khnv`. Mật khẩu ban đầu nằm trong `build\restore-ops\.lan-trial\ops-logins.json`.
+3. Sau khi thấy **Setup hoàn tất**, bấm đúp **`Chay Bao Cao Giao Ban.cmd`** để chạy dịch vụ.
 
 Bấm đúp **`Chay Bao Cao Giao Ban.cmd`**. Nút tự lấy IPv4 nội bộ của card Wi-Fi hoặc Ethernet đang kết nối. Nếu có nhiều lựa chọn, chọn mạng mà các khoa sẽ dùng. Terminal hiện địa chỉ HTTPS cổng 3019 để mở trên máy tính và gửi cho các khoa cùng mạng. Bản khôi phục trong `build/restore-ops` tiếp tục dùng MySQL cục bộ `127.0.0.1:33319/hospital_report_restore_ops`.
 

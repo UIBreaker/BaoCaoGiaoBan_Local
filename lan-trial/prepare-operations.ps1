@@ -1,46 +1,119 @@
-﻿function Get-OperationsMySql([string] $project) {
-    $folder = Join-Path $project '.lan-trial'
-    $package = 'mysql-8.4.13-winx64'
-    $binary = Join-Path $folder "$package\bin\mysqld.exe"
-    if (Test-Path -LiteralPath $binary -PathType Leaf) { return $binary }
+﻿$operationsNode = 'node-v24.18.0-win-x64'
 
+function Get-OperationsSha256([string] $path) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try { return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $hash.Dispose() }
+}
+
+function Find-OperationsNode([string] $project) {
+    $portable = Join-Path $project ".lan-trial\$operationsNode\node.exe"
+    $system = (Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
+    foreach ($candidate in @($portable, $system)) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path (Split-Path $candidate -Parent) 'npm.cmd') -PathType Leaf) -and
+            (& $candidate --version) -match '^v24\.') { return $candidate }
+    }
+}
+
+function Get-OperationsZip([string] $project, [string] $package, [string] $url, [string] $sha256, [string] $entryPoint) {
+    if ($package -notmatch '^[a-z0-9][a-z0-9.-]+$') { throw 'Tên gói cài đặt không hợp lệ.' }
+    $folder = [IO.Path]::GetFullPath((Join-Path $project '.lan-trial'))
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     $zip = Join-Path $folder "$package.zip"
     if (!(Test-Path -LiteralPath $zip -PathType Leaf)) {
-        Write-Host 'Đang tải MySQL Community 8.4.13 cho lần chạy đầu...'
+        Write-Host "Đang tải $package..."
         $download = "$zip.part"
         try {
             $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -UseBasicParsing -Uri "https://cdn.mysql.com/Downloads/MySQL-8.4/$package.zip" -OutFile $download
-            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne 'E9CD98B1D23F122987B1AFCA26AD942EFEC5891481103D48AE3CDE237FA3EA54') {
-                throw 'Không xác minh được gói MySQL đã tải.'
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $download
+            if ((Get-OperationsSha256 $download) -ne $sha256) {
+                throw "Không xác minh được gói $package đã tải."
             }
             Move-Item -LiteralPath $download -Destination $zip
         } finally {
             if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
         }
     }
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'E9CD98B1D23F122987B1AFCA26AD942EFEC5891481103D48AE3CDE237FA3EA54') {
-        throw "Gói MySQL không đúng mã kiểm tra. Hãy tải lại $zip."
+    if ((Get-OperationsSha256 $zip) -ne $sha256) {
+        throw "Gói $package không đúng mã kiểm tra. Hãy bỏ tệp $zip và chạy lại Setup."
     }
-    Write-Host 'Đang giải nén MySQL cục bộ...'
-    & tar.exe -xf $zip -C $folder
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Không giải nén được MySQL.' }
-    return $binary
+    Write-Host "Đang giải nén $package..."
+    $id = [guid]::NewGuid().ToString('N')
+    $stage = Join-Path $folder "$package-unpack-$id"
+    $destination = Join-Path $folder $package
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    & tar.exe -xf $zip -C $stage
+    $expanded = Join-Path $stage $package
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $expanded $entryPoint) -PathType Leaf)) {
+        throw "Không giải nén được $package. Tệp ZIP đã được giữ để thử lại."
+    }
+    if (Test-Path -LiteralPath $destination) { [IO.Directory]::Move($destination, "$destination-incomplete-$id") }
+    [IO.Directory]::Move($expanded, $destination)
+    if (!(Get-ChildItem -LiteralPath $stage -Force)) { Remove-Item -LiteralPath $stage }
+    return Join-Path $destination $entryPoint
 }
 
-function Install-OperationsPackages([string] $runtime, [switch] $Client) {
+function Get-OperationsMySql([string] $project) {
+    $package = 'mysql-8.4.13-winx64'
+    $binary = Join-Path $project ".lan-trial\$package\bin\mysqld.exe"
+    if (Test-Path -LiteralPath $binary -PathType Leaf) { return $binary }
+    Get-OperationsZip $project $package "https://cdn.mysql.com/Downloads/MySQL-8.4/$package.zip" `
+        'E9CD98B1D23F122987B1AFCA26AD942EFEC5891481103D48AE3CDE237FA3EA54' 'bin\mysqld.exe'
+}
+
+function Confirm-OperationsMySql([string] $mysql, [string] $project) {
+    $version = $null
+    try { $version = & $mysql --no-defaults --version } catch {}
+    if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return }
+    $vc = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+    if (!$vc -or $vc.Installed -ne 1 -or $vc.Minor -lt 29) {
+        $folder = Join-Path $project '.lan-trial'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $installer = Join-Path $folder 'vc_redist.x64.exe'
+        Write-Host 'Đang tải Microsoft Visual C++ Redistributable cho MySQL...'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vc14/vc_redist.x64.exe' -OutFile $installer
+        Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+        $signature = Get-AuthenticodeSignature -LiteralPath $installer
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
+            throw 'Chữ ký của gói Microsoft Visual C++ không hợp lệ.'
+        }
+        Write-Host 'Nếu Windows hỏi quyền cài Microsoft Visual C++, chọn Yes.'
+        $setup = Start-Process -FilePath $installer -Verb RunAs -WindowStyle Hidden -Wait -PassThru `
+            -ArgumentList '/install', '/quiet', '/norestart'
+        if ($setup.ExitCode -notin 0, 3010) { throw "Microsoft Visual C++ cài không thành công (mã $($setup.ExitCode))." }
+        if ($setup.ExitCode -eq 3010) { throw 'Windows yêu cầu khởi động lại sau khi cài Visual C++. Sau đó bấm Setup lại.' }
+        $version = & $mysql --no-defaults --version
+        if ($LASTEXITCODE -eq 0 -and $version -match '8\.4\.\d+.*MySQL Community Server') { return }
+    }
+    throw 'Không chạy được MySQL Community 8.4. Kiểm tra gói MySQL hoặc Visual C++ trên Windows rồi bấm Setup lại.'
+}
+
+function Install-OperationsPackages([string] $runtime, [string] $node, [switch] $Client) {
+    $bin = Split-Path $node -Parent
+    $npm = Join-Path $bin 'npm.cmd'
+    $previousPath = $env:Path
+    $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
     Push-Location -LiteralPath $runtime
     try {
-        & npm.cmd ci --ignore-scripts
+        $env:Path = "$bin;$previousPath"
+        & $npm ci --ignore-scripts
         if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện máy chủ. Hãy kiểm tra Internet và thử lại.' }
         if ($Client) {
-            & npm.cmd --prefix client ci --ignore-scripts
+            & $npm --prefix client ci --ignore-scripts
             if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện giao diện. Hãy kiểm tra Internet và thử lại.' }
-            & npm.cmd run build
+            $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
+            & $npm run build
             if ($LASTEXITCODE -ne 0) { throw 'Không tạo được giao diện Giao ban.' }
         }
-    } finally { Pop-Location }
+    } finally {
+        $env:Path = $previousPath
+        $env:VITE_RESTORE_ARCHIVE_IMPORT = $previousImport
+        Pop-Location
+    }
 }
 
 function Write-OperationsMobileProfile([string] $runtime) {
@@ -69,7 +142,7 @@ function Write-OperationsMobileProfile([string] $runtime) {
     [IO.File]::WriteAllText((Join-Path $runtime 'giao-ban-lan.mobileconfig'), $xml)
 }
 
-function Initialize-OperationsRuntime([string] $project, [string] $runtime, [string] $node) {
+function Initialize-OperationsRuntime([string] $project, [string] $runtime, [string] $node, [string] $mysql) {
     if (Test-Path -LiteralPath $runtime) { throw "Thư mục $runtime đã tồn tại nhưng chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao trước khi chạy." }
     $parent = [IO.Path]::GetFullPath((Join-Path $project 'build'))
     if ([IO.Path]::GetFullPath($runtime) -ne (Join-Path $parent 'restore-ops')) { throw 'Sai thư mục tạo máy chủ Giao ban.' }
@@ -97,18 +170,77 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
     foreach ($file in 'provision.cjs','Setup-OfficeHttps.ps1','Use-LocalMySql.ps1') {
         Copy-Item -LiteralPath (Join-Path $tools $file) -Destination (Join-Path $stage $file)
     }
-    $previous = $env:VITE_RESTORE_ARCHIVE_IMPORT
     try {
-        $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
-        Install-OperationsPackages $stage -Client
-        $mysql = Get-OperationsMySql $project
+        Install-OperationsPackages $stage $node -Client
         Write-Host 'Đang tạo MySQL cục bộ và tài khoản quản trị cho kho trống...'
         & $node (Join-Path $stage 'lan-trial/run.cjs') init $mysql
         if ($LASTEXITCODE -ne 0) { throw 'Không khởi tạo được MySQL cục bộ.' }
         [IO.Directory]::Move($stage, $runtime)
     } catch {
         throw "$($_.Exception.Message) Thư mục thiết lập để kiểm tra nằm ở $stage."
-    } finally {
-        $env:VITE_RESTORE_ARCHIVE_IMPORT = $previous
     }
+}
+
+function Read-OperationsConfig([string] $runtime, [string] $node) {
+    Push-Location -LiteralPath $runtime
+    try {
+        & $node -e "require('./lan-trial/config.cjs').readConfig()" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cấu hình MySQL của bản cục bộ không hợp lệ.' }
+        if (!(Test-Path -LiteralPath '.lan-trial\mysql-data\auto.cnf' -PathType Leaf)) {
+            throw 'Thiếu thư mục dữ liệu MySQL của bản cục bộ.'
+        }
+        $config = Get-Content -LiteralPath '.lan-trial\config.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops') {
+            throw 'Cấu hình MySQL nằm ngoài bản Giao ban cục bộ.'
+        }
+        return $config
+    } finally { Pop-Location }
+}
+
+function Test-OperationsPackages([string] $runtime, [string] $node) {
+    Push-Location -LiteralPath $runtime
+    try {
+        & $node -e "for (const name of Object.keys(require('./package.json').dependencies)) { try { require.resolve(name) } catch { process.exit(1) } }"
+        return $LASTEXITCODE -eq 0
+    } finally { Pop-Location }
+}
+
+function Prepare-OperationsProject([string] $project, [string] $runtime) {
+    if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
+    $installed = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf
+    if (!$installed -and (Test-Path -LiteralPath $runtime)) {
+        throw "Thư mục $runtime chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao đang chép rồi chạy lại Setup."
+    }
+    if (!$installed -and ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        Where-Object Port -in 3019, 33319)) { throw 'Cổng 3019 hoặc 33319 đang được dùng. Hãy dừng đúng bản Giao ban trước khi cài kho mới.' }
+
+    $node = Find-OperationsNode $project
+    if (!$node) {
+        $node = Get-OperationsZip $project $operationsNode "https://nodejs.org/dist/v24.18.0/$operationsNode.zip" `
+            '0AE68406B42D7725661DA979B1403EC9926DA205C6770827F33AAC9D8F26E821' 'node.exe'
+        if (!(Find-OperationsNode $project)) { throw 'Gói Node.js thiếu npm hoặc không chạy được.' }
+    }
+
+    if ($installed) {
+        $config = Read-OperationsConfig $runtime $node
+        $mysql = $config.executable
+        if (!$mysql -or !(Test-Path -LiteralPath $mysql -PathType Leaf)) {
+            $mysql = Get-OperationsMySql $project
+        }
+        Confirm-OperationsMySql $mysql $project
+        if ($mysql -ne $config.executable) {
+            & (Join-Path $runtime 'Use-LocalMySql.ps1') -Mysqld $mysql
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
+            Install-OperationsPackages $runtime $node -Client
+        } elseif (!(Test-OperationsPackages $runtime $node)) {
+            Install-OperationsPackages $runtime $node
+        }
+    } else {
+        $mysql = Get-OperationsMySql $project
+        Confirm-OperationsMySql $mysql $project
+        Initialize-OperationsRuntime $project $runtime $node $mysql
+        Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $runtime\.lan-trial\ops-logins.json."
+    }
+    Write-Host 'Setup hoàn tất. Nhấn phím bất kỳ để đóng, rồi bấm đúp Chay Bao Cao Giao Ban.cmd.' -ForegroundColor Green
 }

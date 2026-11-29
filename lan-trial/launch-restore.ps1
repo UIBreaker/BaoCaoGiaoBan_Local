@@ -1,4 +1,4 @@
-﻿param([switch] $Tray)
+﻿param([switch] $Tray, [switch] $Setup)
 
 $ErrorActionPreference = 'Stop'
 $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
@@ -106,7 +106,8 @@ function Show-RestoreTray {
             )
             if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }
             try {
-                $node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+                $node = Find-OperationsNode $project
+                if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
                 $shutdown.Process = Start-Process -FilePath $node -ArgumentList @($runner, 'stop') `
                     -WorkingDirectory $restore -WindowStyle Hidden -PassThru
                 & $refresh
@@ -131,40 +132,21 @@ function Show-RestoreTray {
 }
 
 function Open-RestoredReport {
-    $command = Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
-    if (!$command -or (& $command.Source --version) -notmatch '^v24\.') {
-        throw 'Hãy cài Node.js 24 LTS từ https://nodejs.org/en/download rồi chạy lại nút Giao ban.'
+    if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
+        throw 'Máy này chưa Setup Giao ban. Hãy bấm Setup du an.cmd trước.'
     }
-    $node = $command.Source
+    $node = Find-OperationsNode $project
+    if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
+    $config = Read-OperationsConfig $restore $node
+    if (!$config.executable -or !(Test-Path -LiteralPath $config.executable -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $restore 'client\dist\index.html') -PathType Leaf) -or
+        !(Test-OperationsPackages $restore $node)) {
+        throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy bấm Setup du an.cmd.'
+    }
     $network = Select-RestoreLanAddress
     $ip = $network.Address
-    if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
-        if (Test-Path -LiteralPath $restore) { throw "Thư mục $restore chưa có dữ liệu khôi phục hoàn chỉnh." }
-        Write-Host 'Chưa có dữ liệu trên máy này. Chọn 1 để tạo máy chủ trống hoặc chọn 2 nếu muốn chuyển dữ liệu từ máy cũ.'
-        $choice = Read-Host 'Chọn 1 hoặc 2'
-        if ($choice -eq '2') {
-            Write-Host "Chép thư mục build\restore-ops từ máy cũ vào $restore rồi bấm lại nút. Xem README.md để chuyển an toàn."
-            return
-        }
-        if ($choice -ne '1') { throw 'Chưa chọn cách cài Giao ban.' }
-        $busyPorts = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
-            Where-Object Port -in 3019, 33319
-        if ($busyPorts) { throw 'Cổng 3019 hoặc 33319 đã được sử dụng. Cần giải phóng trước khi tạo máy chủ mới.' }
-        Initialize-OperationsRuntime $project $restore $node
-        Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $restore\.lan-trial\ops-logins.json."
-    }
     Set-Location -LiteralPath $restore
-    & $node -e "require.resolve('mysql2/promise')" *> $null
-    if ($LASTEXITCODE -ne 0) { Install-OperationsPackages $restore }
     $state = Join-Path $restore '.lan-trial'
-    $config = Get-Content -LiteralPath (Join-Path $state 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops') {
-        throw 'Cấu hình MySQL nằm ngoài bản Giao ban cục bộ.'
-    }
-    if (!$config.executable -or !(Test-Path -LiteralPath $config.executable -PathType Leaf)) {
-        $mysql = Get-OperationsMySql $project
-        & (Join-Path $restore 'Use-LocalMySql.ps1') -Mysqld $mysql
-    }
     $url = "https://${ip}:${webPort}/"
     Write-Host "Mạng đang dùng $($network.Interface) ($ip)."
 
@@ -256,7 +238,8 @@ $ownsLock = $false
 try {
     try { $ownsLock = $launchLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
-    if ($ownsLock) { Open-RestoredReport }
+    if (!$ownsLock) { throw 'Một cửa sổ Setup hoặc khởi động Giao ban đang chạy.' }
+    if ($Setup) { Prepare-OperationsProject $project $restore } else { Open-RestoredReport }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'

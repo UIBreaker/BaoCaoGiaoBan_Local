@@ -1,6 +1,12 @@
-﻿param([switch] $Tray, [switch] $Setup)
+﻿param([switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
 
 $ErrorActionPreference = 'Stop'
+if (!$Tray) {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [Console]::InputEncoding = $utf8
+    [Console]::OutputEncoding = $utf8
+    $OutputEncoding = $utf8
+}
 $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
 . $networkScript
 . (Join-Path $PSScriptRoot 'prepare-operations.ps1')
@@ -239,7 +245,15 @@ try {
     try { $ownsLock = $launchLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
     if (!$ownsLock) { throw 'Một cửa sổ Setup hoặc khởi động Giao ban đang chạy.' }
-    if ($Setup) { Prepare-OperationsProject $project $restore } else { Open-RestoredReport }
+    if ($Backup -or $RestoreBackup) {
+        . (Join-Path $PSScriptRoot 'backup-operations.ps1')
+        Run-OperationsBackup $project $restore -Import:$RestoreBackup
+        Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
+    } elseif ($Setup) {
+        Prepare-OperationsProject $project $restore
+    } else {
+        Open-RestoredReport
+    }
 } catch {
     if ($Setup) {
         $stage = if ($script:operationsSetupStep) { " · $script:operationsSetupStep" } else { '' }

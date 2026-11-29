@@ -41,6 +41,8 @@ Thumbs.db
 *.sw?
 
 # Database backups & local helper scripts
+*.giaoban
+*.giaoban.part
 *.sql
 backup_db_*.sql
 backup.js

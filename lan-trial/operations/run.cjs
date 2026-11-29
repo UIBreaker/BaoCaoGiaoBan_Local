@@ -10,7 +10,6 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const mysql = require('mysql2/promise');
 const trial = require('./config.cjs');
-const { provision, provisionAccounts } = require('../provision.cjs');
 
 const initialized = path.join(trial.state, 'initialized');
 const [command = 'start', argument] = process.argv.slice(2);
@@ -116,7 +115,7 @@ async function startMysql(config) {
 }
 
 async function main() {
-  assert(['init', 'start', 'stop', 'check'].includes(command), 'Use init <absolute mysqld path>, start [office IPv4], stop, or check.');
+  assert(['init', 'start', 'stop', 'check', 'verify-store'].includes(command), 'Unknown operations command.');
   // Reject inherited connection settings before initializing even an empty datadir.
   trial.rejectOverrides();
   if (command === 'init') initialize(argument);
@@ -136,17 +135,31 @@ async function main() {
       const admin = await mysql.createConnection({ ...trial.settings(config, true), password: '' });
       try {
         await trial.verify(admin);
-        await provision(admin, config);
+        await require('../provision.cjs').provision(admin, config);
       } finally {
         await admin.end();
       }
     }
 
     await trial.enableApp(config);
+    if (command === 'verify-store') {
+      const connection = await mysql.createConnection(trial.settings(config));
+      try {
+        await trial.verify(connection);
+        const [[admin]] = await connection.query("SELECT COUNT(*) AS total FROM users WHERE role = 'admin'");
+        assert(Number(admin.total) > 0, 'Backup does not contain an administrator.');
+        for (const table of ['reports', 'transfer_cases', 'surgery_cases', 'death_cases', 'critical_cases', 'custom_form_submissions']) {
+          await connection.query('SELECT 1 FROM ?? LIMIT 1', [table]);
+        }
+      } finally {
+        await connection.end();
+      }
+      return;
+    }
     pool = require('../server/src/config/db');
     await pool.ensureSchema();
     if (command === 'init') {
-      await provisionAccounts(pool);
+      await require('../provision.cjs').provisionAccounts(pool);
       fs.writeFileSync(initialized, 'ready\n', { flag: 'wx' });
       return;
     }

@@ -24,6 +24,15 @@ Terminal hiển thị kết quả khởi động MySQL và web. Bạn có thể 
 node .\build\restore-ops\lan-trial\run.cjs stop
 ```
 
+### Sao lưu và chuyển toàn bộ dữ liệu cổng 3019
+
+1. Trên máy cũ, bấm đúp **`Sao luu du lieu.cmd`**. Chọn nơi lưu tệp `.giaoban` và đặt mật khẩu sao lưu. Nếu Giao ban đang chạy, xác nhận dừng để MySQL lưu xong trước khi sao chép. Bấm **Chay Bao Cao Giao Ban** để mở lại sau khi hoàn tất.
+2. Trên máy mới, tải mã nguồn và bấm **Setup du an.cmd**. Chuyển tệp `.giaoban` qua USB mã hóa hoặc kênh riêng do cơ quan quản lý. Giữ mật khẩu ở nơi riêng.
+3. Bấm **`Nhap ban sao luu.cmd`**, chọn tệp và nhập mật khẩu. Xác nhận thay toàn bộ dữ liệu Giao ban trên máy đích. Chương trình xác minh MySQL trong thư mục tạm trước khi chuyển sang dữ liệu đã nhập. Cả hai máy cần dùng cùng phiên bản MySQL. Dữ liệu trước khi nhập được giữ ở thư mục `build\restore-ops\.lan-trial-before-restore-*` trên máy đích.
+4. Bấm **Chay Bao Cao Giao Ban** và đăng nhập bằng tài khoản đang dùng trên máy cũ. Báo cáo, ảnh được lưu trong MySQL và các tài khoản đi cùng tệp. Windows tạo chứng chỉ LAN theo cấu hình của máy đích.
+
+Chỉ đưa mã nguồn lên GitHub. Tệp `.giaoban` chứa dữ liệu y tế và dữ liệu tài khoản dù đã mã hóa. Nút này khác **Nạp báo cáo** trong **Tổng hợp dữ liệu**, dùng để nhập ZIP của một ngày.
+
 ### Mang dữ liệu của bản thử cổng 3017 sang máy khác
 
 1. **Trên máy cũ**, nếu dự án đang chạy, mở một cửa sổ PowerShell khác và chạy `node .\lan-trial\run.cjs stop` từ thư mục dự án. Đợi cửa sổ chạy web kết thúc. Sau đó sao chép **cả thư mục `.lan-trial`**, gồm `mysql-data`, `config.json`, `initialized` và thư mục MySQL đã giải nén `mysql-8.4.13-winx64`. Giữ bản sao lưu ở nơi riêng tư vì nó chứa cả dữ liệu và mật khẩu.

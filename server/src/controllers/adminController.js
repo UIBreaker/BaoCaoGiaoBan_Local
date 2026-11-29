@@ -35,20 +35,7 @@ const DEPARTMENT_ORDER = [
   'gmhs'
 ];
 
-const OFFICIAL_DEPARTMENTS = [
-  { code: 'lck', name: 'Khoa Liên Chuyên Khoa' },
-  { code: 'xn', name: 'Khoa Xét nghiệm' },
-  { code: 'cdha', name: 'Chẩn đoán hình ảnh' },
-  { code: 'hscc_tnt', name: 'Hồi sức cấp cứu – Thận nhân tạo' },
-  { code: 'noi', name: 'Khoa Nội' },
-  { code: 'nhi', name: 'Nhi' },
-  { code: 'nhiem', name: 'Nhiễm' },
-  { code: 'san', name: 'Sản' },
-  { code: 'yhct_phcn', name: 'Y học cổ truyền – Phục hồi chức năng' },
-  { code: 'ngoai_th', name: 'Ngoại tổng hợp' },
-  { code: 'ctch', name: 'Chấn thương chỉnh hình' },
-  { code: 'gmhs', name: 'Gây mê Hồi sức' }
-];
+const OFFICIAL_DEPARTMENTS = require('../config/officialDepartments');
 
 const getPresentationData = async (req, res, next) => {
   try {

@@ -1,10 +1,18 @@
-﻿param([switch] $Tray)
+﻿param([switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
 
 $ErrorActionPreference = 'Stop'
+if (!$Tray) {
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [Console]::InputEncoding = $utf8
+    [Console]::OutputEncoding = $utf8
+    $OutputEncoding = $utf8
+}
 $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
 . $networkScript
+. (Join-Path $PSScriptRoot 'prepare-operations.ps1')
 $webPort = 3019
-$restore = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\restore-ops'
+$project = Split-Path -Parent $PSScriptRoot
+$restore = Join-Path $project 'build\restore-ops'
 $runner = '.\lan-trial\run.cjs'
 $hostname = Join-Path $restore '.lan-trial\office-tls\hostname.txt'
 
@@ -104,7 +112,8 @@ function Show-RestoreTray {
             )
             if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }
             try {
-                $node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+                $node = Find-OperationsNode $project
+                if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
                 $shutdown.Process = Start-Process -FilePath $node -ArgumentList @($runner, 'stop') `
                     -WorkingDirectory $restore -WindowStyle Hidden -PassThru
                 & $refresh
@@ -130,12 +139,20 @@ function Show-RestoreTray {
 
 function Open-RestoredReport {
     if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
-        throw "Không tìm thấy dữ liệu đã khôi phục tại $restore."
+        throw 'Máy này chưa Setup Giao ban. Hãy bấm Setup du an.cmd trước.'
     }
-    Set-Location -LiteralPath $restore
-    $node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+    $node = Find-OperationsNode $project
+    if (!$node) { throw 'Thiếu Node.js. Hãy bấm Setup du an.cmd.' }
+    $config = Read-OperationsConfig $restore $node
+    if (!$config.executable -or !(Test-Path -LiteralPath $config.executable -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $restore 'client\dist\index.html') -PathType Leaf) -or
+        !(Test-OperationsPackages $restore $node)) {
+        throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy bấm Setup du an.cmd.'
+    }
     $network = Select-RestoreLanAddress
     $ip = $network.Address
+    Set-Location -LiteralPath $restore
+    $state = Join-Path $restore '.lan-trial'
     $url = "https://${ip}:${webPort}/"
     Write-Host "Mạng đang dùng $($network.Interface) ($ip)."
 
@@ -161,7 +178,17 @@ function Open-RestoredReport {
         } elseif ($oldWeb.Count) {
             throw 'Web cũ vẫn đang mở cổng. Hãy đợi dịch vụ dừng rồi chạy lại.'
         }
-        Update-RestoreCertificate $restore $ip
+        if (!(Test-Path -LiteralPath (Join-Path $state 'office-tls') -PathType Container)) {
+            & (Join-Path $restore 'Setup-OfficeHttps.ps1') -LanIp $ip
+            Write-OperationsMobileProfile $restore
+        } else {
+            Update-RestoreCertificate $restore $ip
+        }
+        $publicCa = Join-Path $restore 'giao-ban-lan-ca.cer'
+        $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
+        if (!(Test-Path -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)")) {
+            Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+        }
 
         Write-Host 'Đang khởi động MySQL cục bộ 127.0.0.1:33319 và web Giao ban từ dữ liệu đã khôi phục...'
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'
@@ -217,8 +244,22 @@ $ownsLock = $false
 try {
     try { $ownsLock = $launchLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsLock = $true }
-    if ($ownsLock) { Open-RestoredReport }
+    if (!$ownsLock) { throw 'Một cửa sổ Setup hoặc khởi động Giao ban đang chạy.' }
+    if ($Backup -or $RestoreBackup) {
+        . (Join-Path $PSScriptRoot 'backup-operations.ps1')
+        Run-OperationsBackup $project $restore -Import:$RestoreBackup
+        Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
+    } elseif ($Setup) {
+        Prepare-OperationsProject $project $restore
+    } else {
+        Open-RestoredReport
+    }
 } catch {
+    if ($Setup) {
+        $stage = if ($script:operationsSetupStep) { " · $script:operationsSetupStep" } else { '' }
+        Write-Host ""
+        Write-Host "  SETUP CHƯA HOÀN TẤT$stage" -ForegroundColor Red
+    }
     [Console]::Error.WriteLine($_.Exception.Message)
     Write-Host 'Nhấn phím bất kỳ để đóng cửa sổ.'
     exit 1

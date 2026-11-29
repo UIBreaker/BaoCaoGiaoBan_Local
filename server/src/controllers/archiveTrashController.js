@@ -34,6 +34,10 @@ const DELETED_TABLE = `CREATE TABLE IF NOT EXISTS archive_deleted_days (
   deleted_by VARCHAR(150) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
 
+exports.ensureArchiveTables = async (db) => {
+  for (const sql of [TRASH_TABLE, EXCEPTIONS_TABLE, DELETED_TABLE]) await db.query(sql);
+};
+
 async function manualTrashDates(db, lock = false) {
   try {
     const [rows] = await db.query(`SELECT report_date, trashed_at, trashed_by FROM archive_trash_days${lock ? ' FOR UPDATE' : ''}`);

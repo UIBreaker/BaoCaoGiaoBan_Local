@@ -25,6 +25,11 @@ export const dataArchiveService = {
     return res.data;
   },
 
+  importArchiveDay: async (archive, token) => {
+    const res = await api.post('/admin/data-archive/import', { archive, token });
+    return res.data.data;
+  },
+
   sendArchiveEmail: async (payload) => {
     const res = await api.post('/admin/data-archive/send-email', payload);
     return res.data;

@@ -4,11 +4,17 @@ Checkout này được xuất có chọn lọc từ commit `07476dc` của `hosp
 
 ## Chạy trên Windows
 
-### Mở bản khôi phục trên máy Windows hiện tại
+### Cài và mở Giao ban trên Windows
+
+1. Giải nén mã nguồn trên Windows 64-bit. Nếu cần giữ dữ liệu máy cũ, dừng dịch vụ ở máy cũ rồi chép thẳng `build\restore-ops` dưới thư mục mã nguồn ở máy mới qua phương tiện mã hóa. Giữ thư mục ẩn `.lan-trial` và bỏ qua `.lan-trial\office-tls` để máy mới tạo chứng chỉ riêng. Giữ bản sao và mật khẩu ngoài GitHub.
+2. Bấm đúp **`Setup du an.cmd`**. Lần đầu cần Internet. Setup dùng Node.js 24 có sẵn hoặc tải Node.js kèm npm, tải MySQL Community 8.4.13 và chuẩn bị thư viện. Nếu máy thiếu Microsoft Visual C++ cho MySQL, Setup tải bộ cài Microsoft và Windows sẽ xin quyền. Setup giữ bản dữ liệu đã chép. Với bản cài mới, Setup tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị `Khnv`. Mật khẩu ban đầu nằm trong `build\restore-ops\.lan-trial\ops-logins.json`.
+3. Theo dõi thanh tiến độ qua 5 bước. Khi thấy **Setup thành công** hoặc **Máy này đã Setup Giao ban**, bấm đúp **`Chay Bao Cao Giao Ban.cmd`** để chạy dịch vụ.
 
 Bấm đúp **`Chay Bao Cao Giao Ban.cmd`**. Nút tự lấy IPv4 nội bộ của card Wi-Fi hoặc Ethernet đang kết nối. Nếu có nhiều lựa chọn, chọn mạng mà các khoa sẽ dùng. Terminal hiện địa chỉ HTTPS cổng 3019 để mở trên máy tính và gửi cho các khoa cùng mạng. Bản khôi phục trong `build/restore-ops` tiếp tục dùng MySQL cục bộ `127.0.0.1:33319/hospital_report_restore_ops`.
 
 Khi IP đổi, nút cấp lại chứng chỉ máy chủ bằng CA hiện có. Thiết bị đã tin cậy CA chỉ cần dùng đường dẫn mới. Lần đầu dùng một card mạng, chọn **Yes** nếu Windows hỏi cấp quyền tạo quy tắc tường lửa. Quy tắc chỉ cho phép TCP 3019 của Node.js trên card đã chọn, từ các thiết bị cùng subnet IPv4.
+
+Ở lần cài máy chủ mới, nếu Windows hỏi có tin cậy CA Giao ban vừa tạo, xác nhận để trình duyệt trên máy chủ mở HTTPS. Chuyển tệp công khai `build\restore-ops\giao-ban-lan-ca.cer` cho Android và máy tính của khoa. Trên iPhone dùng `giao-ban-lan.mobileconfig`, rồi bật tin cậy hoàn toàn.
 
 Terminal hiển thị kết quả khởi động MySQL và web. Bạn có thể đóng Terminal sau khi thấy cả hai đã sẵn sàng. Biểu tượng Giao ban ở cạnh đồng hồ hoặc dưới mũi tên **^** cho biết trạng thái dịch vụ. Bấm đúp biểu tượng để mở trang khi dịch vụ đang chạy.
 
@@ -17,6 +23,15 @@ Terminal hiển thị kết quả khởi động MySQL và web. Bạn có thể 
 ```powershell
 node .\build\restore-ops\lan-trial\run.cjs stop
 ```
+
+### Sao lưu và chuyển toàn bộ dữ liệu cổng 3019
+
+1. Trên máy cũ, bấm đúp **`Sao luu du lieu.cmd`**. Chọn nơi lưu tệp `.giaoban` và đặt mật khẩu sao lưu. Nếu Giao ban đang chạy, xác nhận dừng để MySQL lưu xong trước khi sao chép. Bấm **Chay Bao Cao Giao Ban** để mở lại sau khi hoàn tất.
+2. Trên máy mới, tải mã nguồn và bấm **Setup du an.cmd**. Chuyển tệp `.giaoban` qua USB mã hóa hoặc kênh riêng do cơ quan quản lý. Giữ mật khẩu ở nơi riêng.
+3. Bấm **`Nhap ban sao luu.cmd`**, chọn tệp và nhập mật khẩu. Xác nhận thay toàn bộ dữ liệu Giao ban trên máy đích. Chương trình xác minh MySQL trong thư mục tạm trước khi chuyển sang dữ liệu đã nhập. Cả hai máy cần dùng cùng phiên bản MySQL. Dữ liệu trước khi nhập được giữ ở thư mục `build\restore-ops\.lan-trial-before-restore-*` trên máy đích.
+4. Bấm **Chay Bao Cao Giao Ban** và đăng nhập bằng tài khoản đang dùng trên máy cũ. Báo cáo, ảnh được lưu trong MySQL và các tài khoản đi cùng tệp. Windows tạo chứng chỉ LAN theo cấu hình của máy đích.
+
+Chỉ đưa mã nguồn lên GitHub. Tệp `.giaoban` chứa dữ liệu y tế và dữ liệu tài khoản dù đã mã hóa. Nút này khác **Nạp báo cáo** trong **Tổng hợp dữ liệu**, dùng để nhập ZIP của một ngày.
 
 ### Mang dữ liệu của bản thử cổng 3017 sang máy khác
 

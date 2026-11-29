@@ -3,8 +3,10 @@
 $ErrorActionPreference = 'Stop'
 $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
 . $networkScript
+. (Join-Path $PSScriptRoot 'prepare-operations.ps1')
 $webPort = 3019
-$restore = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\restore-ops'
+$project = Split-Path -Parent $PSScriptRoot
+$restore = Join-Path $project 'build\restore-ops'
 $runner = '.\lan-trial\run.cjs'
 $hostname = Join-Path $restore '.lan-trial\office-tls\hostname.txt'
 
@@ -129,13 +131,40 @@ function Show-RestoreTray {
 }
 
 function Open-RestoredReport {
-    if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
-        throw "Không tìm thấy dữ liệu đã khôi phục tại $restore."
+    $command = Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
+    if (!$command -or (& $command.Source --version) -notmatch '^v24\.') {
+        throw 'Hãy cài Node.js 24 LTS từ https://nodejs.org/en/download rồi chạy lại nút Giao ban.'
     }
-    Set-Location -LiteralPath $restore
-    $node = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+    $node = $command.Source
     $network = Select-RestoreLanAddress
     $ip = $network.Address
+    if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
+        if (Test-Path -LiteralPath $restore) { throw "Thư mục $restore chưa có dữ liệu khôi phục hoàn chỉnh." }
+        Write-Host 'Chưa có dữ liệu trên máy này. Chọn 1 để tạo máy chủ trống hoặc chọn 2 nếu muốn chuyển dữ liệu từ máy cũ.'
+        $choice = Read-Host 'Chọn 1 hoặc 2'
+        if ($choice -eq '2') {
+            Write-Host "Chép thư mục build\restore-ops từ máy cũ vào $restore rồi bấm lại nút. Xem README.md để chuyển an toàn."
+            return
+        }
+        if ($choice -ne '1') { throw 'Chưa chọn cách cài Giao ban.' }
+        $busyPorts = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+            Where-Object Port -in 3019, 33319
+        if ($busyPorts) { throw 'Cổng 3019 hoặc 33319 đã được sử dụng. Cần giải phóng trước khi tạo máy chủ mới.' }
+        Initialize-OperationsRuntime $project $restore $node
+        Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $restore\.lan-trial\ops-logins.json."
+    }
+    Set-Location -LiteralPath $restore
+    & $node -e "require.resolve('mysql2/promise')" *> $null
+    if ($LASTEXITCODE -ne 0) { Install-OperationsPackages $restore }
+    $state = Join-Path $restore '.lan-trial'
+    $config = Get-Content -LiteralPath (Join-Path $state 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops') {
+        throw 'Cấu hình MySQL nằm ngoài bản Giao ban cục bộ.'
+    }
+    if (!$config.executable -or !(Test-Path -LiteralPath $config.executable -PathType Leaf)) {
+        $mysql = Get-OperationsMySql $project
+        & (Join-Path $restore 'Use-LocalMySql.ps1') -Mysqld $mysql
+    }
     $url = "https://${ip}:${webPort}/"
     Write-Host "Mạng đang dùng $($network.Interface) ($ip)."
 
@@ -161,7 +190,17 @@ function Open-RestoredReport {
         } elseif ($oldWeb.Count) {
             throw 'Web cũ vẫn đang mở cổng. Hãy đợi dịch vụ dừng rồi chạy lại.'
         }
-        Update-RestoreCertificate $restore $ip
+        if (!(Test-Path -LiteralPath (Join-Path $state 'office-tls') -PathType Container)) {
+            & (Join-Path $restore 'Setup-OfficeHttps.ps1') -LanIp $ip
+            Write-OperationsMobileProfile $restore
+        } else {
+            Update-RestoreCertificate $restore $ip
+        }
+        $publicCa = Join-Path $restore 'giao-ban-lan-ca.cer'
+        $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
+        if (!(Test-Path -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)")) {
+            Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+        }
 
         Write-Host 'Đang khởi động MySQL cục bộ 127.0.0.1:33319 và web Giao ban từ dữ liệu đã khôi phục...'
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'

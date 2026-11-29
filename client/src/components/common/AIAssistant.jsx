@@ -1,20 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FaRobot, FaTimes, FaPaperPlane, FaUserShield, FaKey, FaQuestionCircle, FaHospital, FaCode, FaCheck, FaInfoCircle } from 'react-icons/fa';
 
-const DEPARTMENTS = [
-  { code: 'lck.bvbl', name: 'Khoa Liên Chuyên Khoa', key: 'lck', pass: '123' },
-  { code: 'xn.bvbl', name: 'Khoa Xét nghiệm', key: 'xn', pass: '123' },
-  { code: 'cdha.bvbl', name: 'Chẩn đoán hình ảnh', key: 'cdha', pass: '123' },
-  { code: 'hscctnt.bvbl', name: 'Hồi sức cấp cứu – Thận nhân tạo', key: 'hscc_tnt', pass: '123' },
-  { code: 'noi.bvbl', name: 'Khoa Nội', key: 'noi', pass: '123' },
-  { code: 'nhi.bvbl', name: 'Khoa Nhi', key: 'nhi', pass: '123' },
-  { code: 'nhiem.bvbl', name: 'Khoa Nhiễm', key: 'nhiem', pass: '123' },
-  { code: 'san.bvbl', name: 'Khoa Sản', key: 'san', pass: '123' },
-  { code: 'yhctphcn.bvbl', name: 'Y học cổ truyền – PHCN', key: 'yhct_phcn', pass: '123' },
-  { code: 'nth.bvbl', name: 'Ngoại tổng hợp', key: 'ngoai_th', pass: '123' },
-  { code: 'ctch.bvbl', name: 'Chấn thương chỉnh hình', key: 'ctch', pass: '123' },
-  { code: 'gmhs.bvbl', name: 'Gây mê Hồi sức', key: 'gmhs', pass: '123' },
-];
+const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
+const loginHint = dept => 'Tên đăng nhập của ' + dept.name + ': ' + dept.code +
+  '.\n\nBấm “Điền thông tin đăng nhập”. Nếu trình duyệt đã lưu mật khẩu của khoa, chọn tài khoản đó khi được hỏi rồi bấm “Đăng nhập hệ thống”. Lần đầu, nhập mật khẩu riêng do KHNV cấp và lưu trên trình duyệt của máy khoa.';
 
 const INITIAL_MESSAGES = [
   {
@@ -24,14 +13,14 @@ const INITIAL_MESSAGES = [
   },
   {
     sender: 'ai',
-    text: '💡 Bạn đang công tác tại Khoa/Phòng nào? Hãy chọn khoa bên dưới để tôi hướng dẫn và cấp tài khoản đăng nhập nhé! (Lưu ý: Trừ tài khoản Admin)',
+    text: '💡 Bạn đang công tác tại Khoa/Phòng nào? Hãy chọn khoa bên dưới để tìm tên đăng nhập đang dùng cho khoa',
     showDeptPicker: true,
     time: 'Vừa xong'
   }
 ];
 
 const QUICK_QUESTIONS = [
-  { id: 'dept_account', label: '🔑 Cấp tài khoản cho khoa của tôi' },
+  { id: 'dept_account', label: '🔑 Tìm tên đăng nhập của khoa' },
   { id: 'transfer_guide', label: '🚑 Hướng dẫn nhập ca Bệnh Chuyển Viện' },
   { id: 'presentation_guide', label: '📺 Hướng dẫn Trình Chiếu Giao Ban' },
   { id: 'lorem_guide', label: '📝 Hướng dẫn phím tắt "lorem + Enter"' },
@@ -41,6 +30,26 @@ const QUICK_QUESTIONS = [
 
 const AIAssistant = ({ onAutoFillLogin }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [departments, setDepartments] = useState([]);
+  const [directoryError, setDirectoryError] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setDirectoryError(false);
+    fetch('/api/auth/department-logins', { signal: controller.signal, cache: 'no-store' })
+      .then(response => {
+        if (!response.ok) throw new Error('Could not load the directory');
+        return response.json();
+      })
+      .then(result => {
+        if (!Array.isArray(result.data)) throw new Error('Invalid directory');
+        setDepartments(result.data);
+      })
+      .catch(error => { if (error.name !== 'AbortError') setDirectoryError(true); });
+    return () => controller.abort();
+  }, [isOpen]);
+
   const [messages, setMessages] = useState(INITIAL_MESSAGES);
   const [inputVal, setInputVal] = useState('');
   const [showNotificationBadge, setShowNotificationBadge] = useState(true);
@@ -61,7 +70,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
     const userMsg = { sender: 'user', text: `Tôi thuộc ${dept.name}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
     const aiMsg = {
       sender: 'ai',
-      text: `✅ Đã tìm thấy tài khoản cho ${dept.name}:\n\n👤 Tên đăng nhập: ${dept.code}\n🔒 Mật khẩu mặc định: ${dept.pass}\n\n👉 Bạn có thể nhấn nút "Điền Tự Động" bên dưới để đăng nhập ngay lập tức!`,
+      text: loginHint(dept),
       deptData: dept,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
@@ -77,8 +86,8 @@ const AIAssistant = ({ onAutoFillLogin }) => {
       userText = 'Ai là người phát triển phần mềm này?';
       aiResponse = '👨‍💻 THÔNG TIN TÁC GIẢ & NHÀ PHÁT TRIỂN PHẦN MỀM:\n\n✨ Họ và tên: NGUYỄN VŨ NHẬT NAM\n🎓 Chức danh: Kỹ sư / Lập trình viên Frontend & Fullstack\n📅 Năm sinh: 2004\n🏥 Đơn vị công tác: Phòng Kế hoạch - Nghiệp vụ (KHNV) – Trung Tâm Y Tế Khu Vực Bình Long\n💻 Đơn vị phát triển phần mềm: Hệ Thống Báo Cáo Giao Ban Trực Tuyến – Trung Tâm Y Tế Khu Vực Bình Long\n\n🚀 Sứ mệnh & Đóng góp chuyển đổi số y tế:\n• Trực tiếp thiết kế kiến trúc và lập trình toàn bộ Hệ Thống Báo Cáo Giao Ban Trực Tuyến (React 18, Node.js Express, CSDL Cloud MySQL).\n• Tự động hóa quy trình nộp và tổng hợp số liệu cho toàn bộ 11 khoa lâm sàng và cận lâm sàng.\n• Xây dựng Động cơ Trình Chiếu Giao Ban Slide 4K chuyên dụng phục vụ các phiên họp giao ban định kỳ của Ban Giám Đốc.\n• Tích hợp Trợ Lý AI thông minh và Hệ thống kiểm thử tự động Playwright E2E đảm bảo phần mềm vận hành ổn định 24/7.';
     } else if (qId === 'dept_account') {
-      userText = 'Cấp tài khoản đăng nhập cho khoa của tôi';
-      aiResponse = '🔑 Bạn đang trực tại khoa nào dưới đây? Hãy nhấp vào tên khoa để nhận tài khoản và mật khẩu tương ứng:';
+      userText = 'Tìm tên đăng nhập cho khoa của tôi';
+      aiResponse = '🔑 Bạn đang trực tại khoa nào dưới đây? Hãy nhấp vào tên khoa để xem tên đăng nhập đang dùng:';
       showDepts = true;
     } else if (qId === 'lorem_guide') {
       userText = 'Cách dùng phím tắt lorem tự sinh chữ?';
@@ -123,14 +132,16 @@ const AIAssistant = ({ onAutoFillLogin }) => {
     }
     // Check if query matches a department
     else {
-      matchedDept = DEPARTMENTS.find(d => 
-        query.includes(d.name.toLowerCase()) || 
-        query.includes(d.key) || 
-        query.includes(d.code.split('.')[0])
-      );
+      const words = fold(query).split(/[^a-z0-9_.]+/).filter(Boolean);
+      const phrase = ' ' + words.join(' ') + ' ';
+      matchedDept = departments.find(dept => words.includes(fold(dept.code)) || words.includes(fold(dept.key)))
+        || [...departments].sort((a, b) => b.name.length - a.name.length).find(dept => {
+          const name = fold(dept.name).replace(/^khoa\s+/, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+          return name && phrase.includes(' ' + name + ' ');
+        });
 
       if (matchedDept) {
-        aiReply = `✅ Đây là tài khoản đăng nhập của ${matchedDept.name}:\n\n👤 Tên đăng nhập: ${matchedDept.code}\n🔒 Mật khẩu: ${matchedDept.pass}\n\n👉 Bạn có thể nhấn nút "Điền Tự Động" bên dưới để đăng nhập!`;
+        aiReply = loginHint(matchedDept);
       } else if (query.includes('admin') || query.includes('quản trị')) {
         aiReply = '🛡️ Tài khoản Quản trị viên (Admin) chỉ dành riêng cho Ban Giám Đốc và Phòng KHNV để điều hành giao ban. Hệ thống không cấp tự động tài khoản này.';
       } else if (query.includes('tài khoản') || query.includes('mật khẩu') || query.includes('khoa') || query.includes('đăng nhập')) {
@@ -267,7 +278,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                     <div style={{ marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: '1px dashed #CBD5E1' }}>
                       <button
                         onClick={() => {
-                          onAutoFillLogin(msg.deptData.code, msg.deptData.pass);
+                          onAutoFillLogin(msg.deptData.code);
                           setIsOpen(false);
                         }}
                         style={{
@@ -277,7 +288,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                           fontWeight: '700', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem'
                         }}
                       >
-                        <FaCheck /> Điền Tự Động Vào Ô Đăng Nhập
+                        <FaCheck /> Điền thông tin đăng nhập
                       </button>
                     </div>
                   )}
@@ -288,7 +299,10 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                   <div style={{
                     marginTop: '0.6rem', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', maxWidth: '100%'
                   }}>
-                    {DEPARTMENTS.map((dept) => (
+                    {departments.length === 0 && (
+                      <span>{directoryError ? 'Chưa tải được tên đăng nhập. Vui lòng liên hệ KHNV.' : 'Đang tải danh sách khoa…'}</span>
+                    )}
+                    {departments.map((dept) => (
                       <button
                         key={dept.code}
                         onClick={() => handleSelectDept(dept)}

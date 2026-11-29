@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   FaFolder, 
   FaFolderOpen, 
   FaCalendarAlt, 
   FaFileArchive, 
   FaDownload, 
+  FaUpload,
   FaEnvelope, 
   FaSearch, 
   FaArrowLeft, 
@@ -36,6 +37,7 @@ import {
   FaTrashAlt
 } from 'react-icons/fa';
 import dataArchiveService from '../../../services/dataArchiveService';
+import { readArchiveZip } from '../../../services/archiveZipImport';
 import archiveTrashService from '../../../services/archiveTrashService';
 import CountUpNumber from '../../common/CountUpNumber';
 import ImageLightboxModal from '../../common/ImageLightboxModal';
@@ -68,6 +70,10 @@ const DataArchiveTab = ({ onOpenPresentation, onOpenPrintView, onOpenReportDetai
   const [loadingTree, setLoadingTree] = useState(true);
   const [dayDetails, setDayDetails] = useState(null);
   const [loadingDay, setLoadingDay] = useState(false);
+  const importFile = useRef(null);
+  const [pendingImport, setPendingImport] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState(null);
 
   // Search & Filter
   const [searchTerm, setSearchTerm] = useState('');
@@ -117,11 +123,59 @@ const DataArchiveTab = ({ onOpenPresentation, onOpenPrintView, onOpenReportDetai
       const res = await dataArchiveService.getArchiveTree();
       if (res?.success && Array.isArray(res.data)) {
         setTreeData(res.data);
+        return res.data;
       }
     } catch (err) {
       console.error('Lỗi tải cây thư mục:', err);
     } finally {
       setLoadingTree(false);
+    }
+  };
+
+  const previewImport = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPendingImport(null);
+    setImportMessage(null);
+    setImporting(true);
+    try {
+      const archive = await readArchiveZip(file);
+      const preview = await dataArchiveService.importArchiveDay(archive);
+      setPendingImport({ archive, preview });
+    } catch (error) {
+      setImportMessage({ error: true, text: error.response?.data?.error || 'Không đọc được ZIP. ' + error.message });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    setImportMessage(null);
+    try {
+      const { archive, preview } = pendingImport;
+      const result = await dataArchiveService.importArchiveDay(archive, preview.token);
+      setPendingImport(null);
+      setImportMessage({ text: `Đã nạp ${result.reports} báo cáo và ${result.cases} ca bệnh ngày ${formatDateDDMMYYYY(result.date)}.` });
+      const tree = await loadTree();
+      const [year, month, day] = result.date.split('-');
+      const yearNode = tree?.find(item => item.year === year);
+      const monthNode = yearNode?.months.find(item => item.month === month);
+      const dayNode = monthNode?.days.find(item => item.date === result.date);
+      if (dayNode) {
+        setSelectedYear(yearNode);
+        setSelectedMonth(monthNode);
+        await handleSelectDay(dayNode);
+      } else if (selectedDay?.date === result.date) {
+        await handleSelectDay({ ...selectedDay, day });
+      }
+    } catch (error) {
+      setPendingImport(null);
+      setImportMessage({ error: true, text: error.response?.data?.error || 'Không thể xác nhận nạp báo cáo. Hãy tải lại kho và kiểm tra ngày này.' });
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -387,7 +441,13 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', zIndex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem', zIndex: 1 }}>
+          {import.meta.env.VITE_RESTORE_ARCHIVE_IMPORT === '1' && <>
+            <input type="file" accept=".zip,application/zip" hidden ref={importFile} onChange={previewImport} />
+            <button type="button" className="btn btn-primary" disabled={importing} onClick={() => importFile.current.click()}>
+              <FaUpload /> {importing ? 'Đang xử lý ZIP…' : 'Nạp báo cáo'}
+            </button>
+          </>}
           <button
             onClick={loadTree}
             disabled={loadingTree}
@@ -412,6 +472,26 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
           </button>
         </div>
       </div>
+
+      {pendingImport && (
+        <div className="card" style={{ padding: '1rem', marginTop: '1rem' }}>
+          <strong>Nạp báo cáo ngày {formatDateDDMMYYYY(pendingImport.preview.date)}</strong>
+          <p>
+            {pendingImport.preview.reports} báo cáo ({pendingImport.preview.submitted} đã nộp),
+            {' '}{pendingImport.preview.cases} ca bệnh, {pendingImport.preview.images} ảnh và {pendingImport.preview.forms} phiếu tùy chỉnh.
+          </p>
+          {(pendingImport.preview.localReports > 0 || pendingImport.preview.localForms > 0) && (
+            <p role="alert">
+              Thao tác sẽ thay dữ liệu local đúng ngày này, gồm {pendingImport.preview.localReports} báo cáo và
+              {' '}{pendingImport.preview.localForms} phiếu tùy chỉnh đang có. Hãy xuất ZIP của ngày này trước nếu cần giữ bản local.
+            </p>
+          )}
+          <button type="button" className="btn btn-primary" disabled={importing} onClick={confirmImport}>Xác nhận nạp</button>
+          {' '}
+          <button type="button" className="btn btn-secondary" disabled={importing} onClick={() => setPendingImport(null)}>Hủy</button>
+        </div>
+      )}
+      {importMessage && <p role={importMessage.error ? 'alert' : 'status'}>{importMessage.text}</p>}
 
       {/* 📊 STORAGE METRICS BAR */}
       <div style={{

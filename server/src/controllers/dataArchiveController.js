@@ -221,7 +221,7 @@ exports.getArchiveDayDetails = async (req, res) => {
         LEFT JOIN users u ON r.department_code = u.department_code
         WHERE cc.report_id IN (${placeholders})
       `, reportIds),
-      pool.query(`SELECT * FROM custom_form_submissions WHERE DATE(created_at) = ?`, [date]).catch(() => [[]])
+      pool.query(`SELECT s.*, f.code AS form_code FROM custom_form_submissions s JOIN custom_forms f ON f.id = s.form_id WHERE s.submission_date = ? ORDER BY s.id`, [date])
     ]);
 
     // 3. Compile all images & overtime staff

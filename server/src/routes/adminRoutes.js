@@ -71,8 +71,12 @@ router.delete('/changelog/:id', auth, requireAdmin, deleteChangelog);
 
 // Hospital Data Archive & Explorer
 const { getArchiveTree, getArchiveDayDetails } = require('../controllers/dataArchiveController');
+const { importArchiveDay } = require('../controllers/archiveImportController');
 router.get('/data-archive/tree', auth, requireAdmin, getArchiveTree);
 router.get('/data-archive/day/:date', auth, requireAdmin, getArchiveDayDetails);
+if (require('../../../lan-trial/config.cjs').database === 'hospital_report_restore_ops') {
+  router.post('/data-archive/import', auth, requireAdmin, importArchiveDay);
+}
 router.post('/data-archive/send-email', auth, requireAdmin, (req, res) => {
   res.status(503).json({ success: false, error: 'Bản thử LAN đã tắt gửi email.' });
 });

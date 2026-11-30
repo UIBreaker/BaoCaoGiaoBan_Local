@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect } from 'react';
+import React, { useState, useContext, useEffect, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
@@ -103,7 +103,9 @@ const LoginPage = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(() => Boolean(localStorage.getItem('saved_hospital_username')));
+  const credentialRequest = useRef(null);
+  const passwordInput = useRef(null);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -115,6 +117,8 @@ const LoginPage = () => {
   const [mustChangePasswordData, setMustChangePasswordData] = useState({ isOpen: false, username: '', fullName: '' });
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [latestChangelog, setLatestChangelog] = useState(DEFAULT_V2_CHANGELOG);
+
+  useEffect(() => () => credentialRequest.current?.abort(), []);
 
   useEffect(() => {
     let isMounted = true;
@@ -189,7 +193,11 @@ const LoginPage = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
+    credentialRequest.current?.abort();
+    const fields = new FormData(e.currentTarget);
+    const enteredUser = String(fields.get('username') || '').trim();
+    const enteredPassword = String(fields.get('password') || '');
+    if (!enteredUser || !enteredPassword) {
       triggerErrorFeedback('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.');
       return;
     }
@@ -198,13 +206,7 @@ const LoginPage = () => {
     setIsSubmitting(true);
 
     try {
-      if (rememberMe) {
-        localStorage.setItem('saved_hospital_username', username.trim());
-      } else {
-        localStorage.removeItem('saved_hospital_username');
-      }
-
-      const loggedInUser = await login(username, password);
+      const loggedInUser = await login(enteredUser, enteredPassword);
       
       if (loggedInUser?.mustChangePassword) {
         setMustChangePasswordData({
@@ -214,6 +216,22 @@ const LoginPage = () => {
         });
         setIsSubmitting(false);
         return;
+      }
+
+      if (rememberMe) {
+        localStorage.setItem('saved_hospital_username', enteredUser);
+      } else {
+        localStorage.removeItem('saved_hospital_username');
+      }
+
+      if (rememberMe && loggedInUser?.role === 'department' &&
+          window.isSecureContext && window.PasswordCredential && navigator.credentials?.store) {
+        try {
+          const saved = new PasswordCredential({
+            id: loggedInUser.username, password: enteredPassword,
+          });
+          void navigator.credentials.store(saved).catch(() => {});
+        } catch {}
       }
 
       // Success State Activation
@@ -243,10 +261,21 @@ const LoginPage = () => {
     }
   };
 
-  const handleAutoFillLogin = (autoUser, autoPass) => {
+  const handleAutoFillLogin = async (autoUser) => {
+    credentialRequest.current?.abort();
+    const request = new AbortController();
+    credentialRequest.current = request;
     setUsername(autoUser);
-    setPassword(autoPass);
+    setPassword('');
     setError('');
+    passwordInput.current?.focus();
+    if (!window.isSecureContext || !window.PasswordCredential || !navigator.credentials?.get) return;
+    try {
+      const saved = await navigator.credentials.get({ password: true, mediation: 'optional', signal: request.signal });
+      if (!request.signal.aborted && saved?.type === 'password' && saved.id.toLowerCase() === autoUser.toLowerCase()) {
+        setPassword(saved.password);
+      }
+    } catch {}
   };
 
   return (
@@ -992,9 +1021,12 @@ const LoginPage = () => {
                       <input
                         className="login-input-field"
                         type="text"
+                        name="username"
+                        autoComplete="username"
                         placeholder="VD: Khnv hoặc noi.bvbl..."
                         value={username}
                         onChange={(e) => {
+                          credentialRequest.current?.abort();
                           setUsername(e.target.value);
                           if (error) setError('');
                         }}
@@ -1040,9 +1072,13 @@ const LoginPage = () => {
                       <input
                         className="login-input-field"
                         type={showPassword ? 'text' : 'password'}
+                        name="password"
+                        autoComplete="current-password"
+                        ref={passwordInput}
                         placeholder="••••••••"
                         value={password}
                         onChange={(e) => {
+                          credentialRequest.current?.abort();
                           setPassword(e.target.value);
                           if (error) setError('');
                         }}
@@ -1111,7 +1147,7 @@ const LoginPage = () => {
                           cursor: 'pointer'
                         }}
                       />
-                      Ghi nhớ đăng nhập
+                      Ghi nhớ trên trình duyệt này
                     </label>
 
                     <button

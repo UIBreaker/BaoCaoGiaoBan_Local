@@ -290,6 +290,20 @@ const submitFormData = async (req, res, next) => {
     }
 
     const form = forms[0];
+    if (req.user.role !== 'admin') {
+      const [permissions] = await pool.execute(
+        'SELECT target_type, target_value, permission FROM custom_form_permissions WHERE form_id = ?',
+        [form.id],
+      );
+      const user = req.user;
+      const assigned = permissions.find(p => p.target_type === 'user' && p.target_value === user.username)
+        || permissions.find(p => ['department', 'dept'].includes(p.target_type) && p.target_value === user.departmentCode)
+        || permissions.find(p => p.target_type === 'role' && p.target_value === user.role)
+        || permissions.find(p => p.target_type === 'all');
+      if (permissions.length && assigned?.permission !== 'edit') {
+        return res.status(403).json({ success: false, error: 'Tài khoản không có quyền nộp biểu mẫu này.' });
+      }
+    }
     const userDept = req.user?.departmentCode || 'admin';
     const username = req.user?.username || 'Unknown';
     const subDate = submission_date || new Date().toISOString().split('T')[0];

@@ -4,6 +4,18 @@ const { login, getMe } = require('../controllers/authController');
 const { register, requestPasswordReset, changePassword } = require('../controllers/userManageController');
 const { getProfile, updateProfile, updateAvatar, updateSignature } = require('../controllers/profileController');
 const { auth } = require('../middleware/auth');
+const pool = require('../config/db');
+
+router.get('/department-logins', async (req, res, next) => {
+  try {
+    const [rows] = await pool.execute(
+      "SELECT department_code AS `key`, department_name AS name, username AS code FROM users WHERE role = 'department' ORDER BY department_name, id",
+    );
+    res.set('Cache-Control', 'no-store').json({ success: true, data: rows });
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.post('/login', login);
 router.get('/me', auth, getMe);

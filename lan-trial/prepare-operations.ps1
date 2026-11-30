@@ -26,10 +26,26 @@ function Get-OperationsSha256([string] $path) {
     } finally { $hash.Dispose() }
 }
 
+function Find-OperationsPackage([string] $project, [string] $package, [string] $entryPoint) {
+    $folder = Join-Path $project '.lan-trial'
+    $legacy = Join-Path $folder "$package\$entryPoint"
+    if (Test-Path -LiteralPath $legacy -PathType Leaf) { $legacy }
+    if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
+
+    $published = Get-ChildItem -LiteralPath $folder -Filter "$package-unpack-*" -Directory -Force |
+        Sort-Object LastWriteTime -Descending
+    foreach ($stage in $published) {
+        if (($stage.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            !(Test-Path -LiteralPath (Join-Path $stage.FullName '.setup-ready') -PathType Leaf)) { continue }
+        $candidate = Join-Path $stage.FullName $entryPoint
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
+    }
+}
+
 function Find-OperationsNode([string] $project) {
-    $portable = Join-Path $project ".lan-trial\$operationsNode\node.exe"
+    $portable = @(Find-OperationsPackage $project $operationsNode 'node.exe')
     $system = (Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue).Source
-    foreach ($candidate in @($portable, $system)) {
+    foreach ($candidate in ($portable + $system)) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and
             (Test-Path -LiteralPath (Join-Path (Split-Path $candidate -Parent) 'npm.cmd') -PathType Leaf) -and
             (& $candidate --version) -match '^v24\.') { return $candidate }
@@ -61,23 +77,21 @@ function Get-OperationsZip([string] $project, [string] $package, [string] $url, 
     Write-Host "Đang giải nén $package..."
     $id = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $folder "$package-unpack-$id"
-    $destination = Join-Path $folder $package
     New-Item -ItemType Directory -Path $stage | Out-Null
-    & tar.exe -xf $zip -C $stage
-    $expanded = Join-Path $stage $package
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $expanded $entryPoint) -PathType Leaf)) {
+    & tar.exe -xf $zip -C $stage --strip-components 1
+    $executable = Join-Path $stage $entryPoint
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw "Không giải nén được $package. Tệp ZIP đã được giữ để thử lại."
     }
-    if (Test-Path -LiteralPath $destination) { [IO.Directory]::Move($destination, "$destination-incomplete-$id") }
-    [IO.Directory]::Move($expanded, $destination)
-    if (!(Get-ChildItem -LiteralPath $stage -Force)) { Remove-Item -LiteralPath $stage }
-    return Join-Path $destination $entryPoint
+    # Keep the verified package usable even when Windows blocks directory renames.
+    [IO.File]::WriteAllText((Join-Path $stage '.setup-ready'), 'ready')
+    return $executable
 }
 
 function Get-OperationsMySql([string] $project) {
     $package = 'mysql-8.4.13-winx64'
-    $binary = Join-Path $project ".lan-trial\$package\bin\mysqld.exe"
-    if (Test-Path -LiteralPath $binary -PathType Leaf) { return $binary }
+    $binary = Find-OperationsPackage $project $package 'bin\mysqld.exe' | Select-Object -First 1
+    if ($binary) { return $binary }
     Get-OperationsZip $project $package "https://cdn.mysql.com/Downloads/MySQL-8.4/$package.zip" `
         'E9CD98B1D23F122987B1AFCA26AD942EFEC5891481103D48AE3CDE237FA3EA54' 'bin\mysqld.exe'
 }

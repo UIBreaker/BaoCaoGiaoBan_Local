@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { FaProcedures, FaPlus, FaTrash, FaChevronDown, FaChevronUp, FaUserInjured, FaNotesMedical } from 'react-icons/fa';
 import CaseImageUploader from '../common/CaseImageUploader';
 
-const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
+const SurgeryCaseForm = ({ id, surgeryCases = [], setSurgeryCases }) => {
   const [expanded, setExpanded] = useState({});
 
   const toggleExpand = useCallback((id) => {
@@ -78,7 +78,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
   }, [setSurgeryCases]);
 
   return (
-    <div className="form-section animate-fade-in" style={{
+    <div id={id} tabIndex={id ? -1 : undefined} className="form-section animate-fade-in" style={{
       marginTop: '1.5rem',
       borderLeft: '4px solid #0284C7',
       borderRadius: 'var(--radius-md)',
@@ -161,7 +161,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
                 {/* Form fields */}
                 {isExpanded && (
                   <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 2fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 2fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Họ và Tên Bệnh Nhân <span style={{ color: 'var(--brand-red)' }}>*</span></label>
                         <input
@@ -191,7 +191,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Địa Chỉ</label>
                         <input
@@ -213,7 +213,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
                     </div>
 
                     {/* Lâm sàng & Cận lâm sàng */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label style={{ fontWeight: '700', color: '#0369A1' }}>Lâm Sàng / Triệu Chứng / Sinh Hiệu</label>
                         <textarea
@@ -236,7 +236,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Chẩn Đoán Trước Mổ</label>
                         <textarea
@@ -257,7 +257,7 @@ const SurgeryCaseForm = ({ surgeryCases = [], setSurgeryCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Chẩn Đoán Sau Mổ</label>
                         <textarea

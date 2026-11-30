@@ -79,7 +79,7 @@ const NhiForm = ({ formData, setFormData, transferCases, setTransferCases }) => 
           <h4 style={{ color: 'var(--primary)', marginBottom: '0.5rem', fontWeight: 700 }}>Hiện có tại khoa</h4>
           <div className="form-group">
             <label>Số lượng bệnh nhân hiện có & Ghi chú phân loại bệnh</label>
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div className="paired-clinical-fields" style={{ display: 'flex', gap: '10px' }}>
               <input 
                 type="number" 
                 min="0" 
@@ -112,7 +112,7 @@ const NhiForm = ({ formData, setFormData, transferCases, setTransferCases }) => 
         <div className="sub-section" style={{ borderLeft: '4px solid var(--brand-green)' }}>
           <div className="form-group">
             <label>Số lượt khám & Chi tiết chuyển viện / nhập viện tại phòng khám</label>
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div className="paired-clinical-fields" style={{ display: 'flex', gap: '10px' }}>
               <input 
                 type="text" 
                 value={formData.pk || ''} 

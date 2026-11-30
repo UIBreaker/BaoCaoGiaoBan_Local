@@ -160,7 +160,7 @@ const TransferCaseForm = ({ transferCases = [], setTransferCases }) => {
                 {isExpanded && (
                   <div style={{ padding: '1.25rem' }}>
                     {/* Hàng 1: Họ tên (40%), Tuổi (25%), Giờ vào (35%) */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
                       <div className="form-group" style={{ gridColumn: 'span 2' }}>
                         <label style={{ fontWeight: '700', color: '#0F2C59' }}>
                           <FaUserInjured style={{ marginRight: '4px', color: '#D97706' }} /> Họ và tên bệnh nhân <span style={{ color: '#DC2626' }}>*</span>

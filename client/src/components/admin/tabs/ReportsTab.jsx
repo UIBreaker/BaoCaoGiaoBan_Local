@@ -107,14 +107,14 @@ const ReportsTab = ({
   return (
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       
-      {/* 1. Top Summary Stat Cards Grid (3 High-Contrast Dynamic Cards) */}
-      <div style={{
+      {/* Report counts and quick filters */}
+      <div className="report-counts" style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
         gap: '1.25rem'
       }}>
         {/* Card 1: Total Departments */}
-        <div style={{
+        <button type="button" aria-pressed={statusFilter === 'all'} style={{
           backgroundColor: '#FFFFFF',
           borderRadius: '16px',
           padding: '1.25rem 1.5rem',
@@ -155,10 +155,10 @@ const ReportsTab = ({
               Báo cáo giao ban toàn viện
             </div>
           </div>
-        </div>
+        </button>
 
         {/* Card 2: Submitted */}
-        <div style={{
+        <button type="button" aria-pressed={statusFilter === 'submitted'} style={{
           backgroundColor: statusFilter === 'submitted' ? '#F0FDF4' : '#FFFFFF',
           borderRadius: '16px',
           padding: '1.25rem 1.5rem',
@@ -200,10 +200,10 @@ const ReportsTab = ({
               Hoàn thành đúng hạn
             </div>
           </div>
-        </div>
+        </button>
 
         {/* Card 3: Not Submitted */}
-        <div style={{
+        <button type="button" aria-pressed={statusFilter === 'unsubmitted'} style={{
           backgroundColor: statusFilter === 'unsubmitted' ? '#FFF5F5' : '#FFFFFF',
           borderRadius: '16px',
           padding: '1.25rem 1.5rem',
@@ -245,7 +245,7 @@ const ReportsTab = ({
               {unsubmittedCount > 0 ? '⚠️ Cần nhắc nhở ngay' : '✅ Tất cả đã nộp đủ'}
             </div>
           </div>
-        </div>
+        </button>
       </div>
 
       {Boolean(error) && (
@@ -257,7 +257,7 @@ const ReportsTab = ({
       )}
 
       {/* 2. Interactive Filter Chips Toolbar */}
-      <div style={{
+      <div className="report-filters" data-has-cases={hasCasesCount > 0} style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -351,6 +351,7 @@ const ReportsTab = ({
           {hasCasesCount > 0 && (
             <button
               type="button"
+              aria-pressed={statusFilter === 'has_cases'}
               onClick={() => setStatusFilter('has_cases')}
               style={{
                 padding: '0.35rem 0.85rem',
@@ -417,7 +418,7 @@ const ReportsTab = ({
       ) : (
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 275px), 1fr))',
           gap: '1.15rem'
         }}>
           {filteredList.map((dept) => {
@@ -612,7 +613,8 @@ const ReportsTab = ({
                     )}
                   </span>
 
-                  <span style={{
+                  <button type="button" aria-label={`${isSubmitted ? 'Xem chi tiết' : 'Xem và nộp báo cáo'} – ${dept.departmentName}`} style={{
+                    border: 0, fontFamily: 'inherit', cursor: 'pointer',
                     color: isSubmitted ? '#0284C7' : '#DC2626',
                     fontWeight: '800',
                     display: 'flex',
@@ -624,7 +626,7 @@ const ReportsTab = ({
                     whiteSpace: 'nowrap'
                   }}>
                     <FaEye size={12} /> {isSubmitted ? 'Xem chi tiết' : 'Xem & Nộp'}
-                  </span>
+                  </button>
                 </div>
               </div>
             );

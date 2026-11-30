@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react';
 import { FaHeartbeat, FaPlus, FaTrash, FaChevronDown, FaChevronUp, FaExclamationTriangle } from 'react-icons/fa';
 import CaseImageUploader from '../common/CaseImageUploader';
 
-const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
+const DeathCaseForm = ({ id, deathCases = [], setDeathCases }) => {
   const [expanded, setExpanded] = useState({});
 
   const toggleExpand = useCallback((id) => {
@@ -77,7 +77,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
   }, [setDeathCases]);
 
   return (
-    <div className="form-section animate-fade-in" style={{
+    <div id={id} tabIndex={id ? -1 : undefined} className="form-section animate-fade-in" style={{
       marginTop: '1.5rem',
       borderLeft: '4px solid #DC2626',
       borderRadius: 'var(--radius-md)',
@@ -160,7 +160,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                 {/* Form fields */}
                 {isExpanded && (
                   <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 2fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 2fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Họ và Tên Bệnh Nhân <span style={{ color: 'var(--brand-red)' }}>*</span></label>
                         <input
@@ -190,7 +190,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Địa Chỉ</label>
                         <input
@@ -211,7 +211,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Tình Trạng Lúc Vào Khoa (Mạch, HA, đồng tử, tim phổi...)</label>
                         <textarea
@@ -232,7 +232,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label style={{ fontWeight: '700', color: '#B91C1C' }}>Lâm Sàng / Triệu Chứng Khám / Sinh Hiệu</label>
                         <textarea
@@ -255,7 +255,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Chẩn Đoán Tử Vong</label>
                         <textarea
@@ -267,7 +267,7 @@ const DeathCaseForm = ({ deathCases = [], setDeathCases }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                       <div className="form-group">
                         <label>Xử Trí Cấp Cứu</label>
                         <textarea

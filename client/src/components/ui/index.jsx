@@ -182,7 +182,7 @@ export const Modal = ({
   if (!isOpen || !mounted) return null;
 
   const modalElement = (
-    <div
+    <div className="ui-modal-overlay"
       style={{
         position: 'fixed',
         top: 0,
@@ -208,6 +208,7 @@ export const Modal = ({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={title}
         style={{
           backgroundColor: '#FFFFFF',
           borderRadius: '16px',

@@ -42,7 +42,7 @@ const ChuanDoanHinhAnhForm = ({ formData, setFormData }) => {
       <div className="form-section">
         <h3 className="section-title">THỐNG KÊ KỸ THUẬT</h3>
         <div style={{ overflowX: 'auto' }}>
-          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
+          <table className="data-table clinical-counts" style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
             <thead>
               <tr>
                 <th style={{ border: '1px solid #ddd', padding: '8px' }}>Kỹ thuật</th>
@@ -56,17 +56,17 @@ const ChuanDoanHinhAnhForm = ({ formData, setFormData }) => {
               {techniques.map((tech, index) => (
                 <tr key={tech.name}>
                   <td style={{ border: '1px solid #ddd', padding: '8px', fontWeight: 'bold' }}>{tech.name}</td>
-                  <td style={{ border: '1px solid #ddd', padding: '8px' }}>
-                    <input type="number" min="0" step="1" value={tech.tongSo || ''} onChange={(e) => handleTechniqueChange(index, 'tongSo', e.target.value)} style={{ width: '100%' }} />
+                  <td data-label="Tổng số" style={{ border: '1px solid #ddd', padding: '8px' }}>
+                    <input aria-label={tech.name + " – Tổng số"} inputMode="numeric" type="number" min="0" step="1" value={tech.tongSo ?? ''} onChange={(e) => handleTechniqueChange(index, 'tongSo', e.target.value)} style={{ width: '100%' }} />
                   </td>
-                  <td style={{ border: '1px solid #ddd', padding: '8px' }}>
-                    <input type="number" min="0" step="1" value={tech.baoHiem || ''} onChange={(e) => handleTechniqueChange(index, 'baoHiem', e.target.value)} style={{ width: '100%' }} />
+                  <td data-label="Bảo hiểm" style={{ border: '1px solid #ddd', padding: '8px' }}>
+                    <input aria-label={tech.name + " – Bảo hiểm"} inputMode="numeric" type="number" min="0" step="1" value={tech.baoHiem ?? ''} onChange={(e) => handleTechniqueChange(index, 'baoHiem', e.target.value)} style={{ width: '100%' }} />
                   </td>
-                  <td style={{ border: '1px solid #ddd', padding: '8px' }}>
-                    <input type="number" min="0" step="1" value={tech.noiTru || ''} onChange={(e) => handleTechniqueChange(index, 'noiTru', e.target.value)} style={{ width: '100%' }} />
+                  <td data-label="Nội trú" style={{ border: '1px solid #ddd', padding: '8px' }}>
+                    <input aria-label={tech.name + " – Nội trú"} inputMode="numeric" type="number" min="0" step="1" value={tech.noiTru ?? ''} onChange={(e) => handleTechniqueChange(index, 'noiTru', e.target.value)} style={{ width: '100%' }} />
                   </td>
-                  <td style={{ border: '1px solid #ddd', padding: '8px' }}>
-                    <input type="number" min="0" step="1" value={tech.ngoaiTru || ''} onChange={(e) => handleTechniqueChange(index, 'ngoaiTru', e.target.value)} style={{ width: '100%' }} />
+                  <td data-label="Ngoại trú" style={{ border: '1px solid #ddd', padding: '8px' }}>
+                    <input aria-label={tech.name + " – Ngoại trú"} inputMode="numeric" type="number" min="0" step="1" value={tech.ngoaiTru ?? ''} onChange={(e) => handleTechniqueChange(index, 'ngoaiTru', e.target.value)} style={{ width: '100%' }} />
                   </td>
                 </tr>
               ))}

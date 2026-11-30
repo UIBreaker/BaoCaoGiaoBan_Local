@@ -398,10 +398,14 @@ const ReportPage = () => {
     .filter(Boolean);
   const finalNurseNameStr = cleanNurseNames.join(', ');
 
+  const goToStep = (nextStep) => {
+    setStep(nextStep);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
   const handleNext = () => {
     if (cleanDoctorNames.length > 0) {
-      setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      goToStep(2);
     }
   };
 
@@ -603,7 +607,7 @@ const ReportPage = () => {
     <div className="report-page-wrapper app-page" style={{ maxWidth: '1200px', margin: '0 auto', padding: '1.25rem 1rem 4rem' }}>
       
       {/* 1. Header Navbar */}
-      <header style={{
+      <header className="shift-header" style={{
         backgroundColor: '#FFFFFF',
         borderRadius: '16px',
         border: '1px solid #E2E8F0',
@@ -653,7 +657,7 @@ const ReportPage = () => {
         </div>
 
         {/* Right Side: Department Badge, Profile & Logout Button */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div className="shift-account" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
           {/* Department Name Badge */}
           <div style={{
             backgroundColor: '#EFF6FF',
@@ -674,6 +678,7 @@ const ReportPage = () => {
           {/* User Profile Button */}
           <button 
             type="button"
+            aria-label="Hồ sơ cá nhân"
             onClick={() => navigate('/profile')} 
             style={{
               backgroundColor: '#FFFFFF',
@@ -719,7 +724,8 @@ const ReportPage = () => {
           {/* Logout Button */}
           <button 
             type="button"
-            onClick={logout} 
+            aria-label="Đăng xuất"
+            onClick={logout}
             style={{
               backgroundColor: '#FFFFFF',
               color: '#DC2626',
@@ -735,7 +741,7 @@ const ReportPage = () => {
               transition: 'all 0.2s'
             }}
           >
-            <FaSignOutAlt /> Đăng xuất
+            <FaSignOutAlt /> <span>Đăng xuất</span>
           </button>
         </div>
       </header>
@@ -793,7 +799,7 @@ const ReportPage = () => {
       )}
 
       {/* 3. Modern Connected Stepper Progress Bar */}
-      <div style={{
+      <div className="shift-progress" style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -802,7 +808,7 @@ const ReportPage = () => {
         gap: '0.85rem'
       }}>
         {/* Step Navigation Bar */}
-        <div style={{
+        <div className="shift-steps" role="group" aria-label="Các bước nhập báo cáo" style={{
           display: 'flex',
           alignItems: 'center',
           backgroundColor: '#FFFFFF',
@@ -815,7 +821,8 @@ const ReportPage = () => {
           {/* Step 1 Pill */}
           <button
             type="button"
-            onClick={() => setStep(1)}
+            aria-current={step === 1 ? 'step' : undefined}
+            onClick={() => goToStep(1)}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -848,13 +855,14 @@ const ReportPage = () => {
             }}>
               {step > 1 ? '✓' : '1'}
             </span>
-            <span>1. Thông Tin Hành Chính Ca Trực</span>
+            <span>Ca trực</span>
           </button>
 
           {/* Step 2 Pill */}
           <button
             type="button"
-            onClick={() => { if (cleanDoctorName) setStep(2); }}
+            aria-current={step === 2 ? 'step' : undefined}
+            onClick={handleNext}
             disabled={!cleanDoctorName}
             style={{
               display: 'flex',
@@ -888,7 +896,7 @@ const ReportPage = () => {
             }}>
               2
             </span>
-            <span>2. Số Liệu Chuyên Môn & Ca Bệnh</span>
+            <span>Số liệu khoa</span>
           </button>
         </div>
 
@@ -921,7 +929,7 @@ const ReportPage = () => {
       {/* 4. STEP 1: HÀNH CHÍNH CA TRỰC (THIẾT KẾ RÕ RÀNG, HIỆN ĐẠI) */}
       {/* ======================================================== */}
       {step === 1 ? (
-        <div className="animate-fade-in" style={{
+        <div className="shift-intake animate-fade-in" style={{
           maxWidth: '780px',
           margin: '0 auto',
           backgroundColor: '#FFFFFF',
@@ -931,7 +939,7 @@ const ReportPage = () => {
           boxShadow: '0 6px 24px rgba(15, 44, 89, 0.05)'
         }}>
           {/* Card Header */}
-          <div style={{
+          <div className="shift-intake-heading" style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1043,7 +1051,7 @@ const ReportPage = () => {
           </div>
 
           {/* Form Fields Cards */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', marginBottom: '2rem' }}>
+          <div className="shift-fields" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', marginBottom: '2rem' }}>
             
             {/* 1. Ngày báo cáo Card */}
             <div style={{
@@ -1056,7 +1064,7 @@ const ReportPage = () => {
               <label style={{ fontWeight: '800', color: '#0F2C59', fontSize: '0.92rem', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <FaCalendarAlt style={{ color: '#2563EB' }} /> Ngày Trực Giao Ban <span style={{ color: '#DC2626' }}>*</span>
               </label>
-              <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="shift-date" style={{ display: 'flex', gap: '0.85rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ position: 'relative', minWidth: '220px', flex: 1 }}>
                   <input 
                     type="date" 
@@ -1315,7 +1323,8 @@ const ReportPage = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   {(headerData.overtimeStaff || []).map((ot, idx) => (
                     <div 
-                      key={ot.id || idx} 
+                      key={ot.id || idx}
+                      className="shift-overtime"
                       style={{ 
                         display: 'grid', 
                         gridTemplateColumns: '1.4fr 1fr auto', 
@@ -1375,7 +1384,7 @@ const ReportPage = () => {
             </div>
 
             {/* 5. Phòng buồng & Thời gian trực */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
               <div className="form-group">
                 <label style={{ fontWeight: '800', color: '#0F2C59', fontSize: '0.9rem', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <FaDoorOpen style={{ color: '#2563EB' }} /> Phòng / Buồng Trực <span style={{ fontWeight: 'normal', color: '#94A3B8', fontSize: '0.8rem' }}>(Tùy chọn)</span>
@@ -1437,7 +1446,7 @@ const ReportPage = () => {
         /* ======================================================== */
         <div className="animate-slide-up">
           {/* Department Hero Banner */}
-          <div style={{
+          <div className="shift-summary" style={{
             backgroundColor: '#FFFFFF',
             borderRadius: '18px',
             border: '1.5px solid #BFDBFE',
@@ -1498,7 +1507,7 @@ const ReportPage = () => {
 
               <button 
                 type="button"
-                onClick={() => setStep(1)}
+                onClick={() => goToStep(1)}
                 style={{
                   backgroundColor: '#EFF6FF',
                   color: '#1E40AF',
@@ -1519,8 +1528,22 @@ const ReportPage = () => {
             </div>
           </div>
 
+          <select className="shift-section-picker" aria-label="Đi tới mục trong báo cáo" value=""
+            onChange={event => {
+              const section = document.getElementById(event.target.value);
+              section?.focus({ preventScroll: true });
+              section?.scrollIntoView({ block: 'start', behavior: 'instant' });
+            }}>
+            <option value="" disabled>Đi tới mục trong báo cáo…</option>
+            <option value="shift-metrics">Số liệu của khoa</option>
+            <option value="shift-surgery">Ca phẫu thuật</option>
+            <option value="shift-death">Ca tử vong</option>
+            <option value="shift-critical">Bệnh nặng theo dõi</option>
+            <option value="shift-submit">Xem trước và nộp báo cáo</option>
+          </select>
+
           {/* Dynamic Department Form Card */}
-          <div style={{
+          <div id="shift-metrics" tabIndex={-1} className="shift-clinical" style={{
             backgroundColor: '#FFFFFF',
             borderRadius: '20px',
             border: '1.5px solid #E2E8F0',
@@ -1546,13 +1569,13 @@ const ReportPage = () => {
             )}
 
             {/* Module Bệnh Phẫu Thuật (Bệnh Mổ) */}
-            <SurgeryCaseForm surgeryCases={surgeryCases} setSurgeryCases={setSurgeryCases} />
+            <SurgeryCaseForm id="shift-surgery" surgeryCases={surgeryCases} setSurgeryCases={setSurgeryCases} />
 
             {/* Module Bệnh Tử Vong */}
-            <DeathCaseForm deathCases={deathCases} setDeathCases={setDeathCases} />
+            <DeathCaseForm id="shift-death" deathCases={deathCases} setDeathCases={setDeathCases} />
 
             {/* Module Bệnh Nặng Theo Dõi */}
-            <CriticalCaseForm 
+            <CriticalCaseForm id="shift-critical"
               criticalCases={criticalCases} 
               setCriticalCases={setCriticalCases} 
               departmentName={user?.departmentName}
@@ -1582,8 +1605,8 @@ const ReportPage = () => {
             </div>
           )}
 
-          {/* Bottom Floating/Fixed Action Bar */}
-          <div style={{
+          {/* Report actions */}
+          <div id="shift-submit" tabIndex={-1} className="shift-actions" style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1594,7 +1617,7 @@ const ReportPage = () => {
             {/* Back Button */}
             <button
               type="button"
-              onClick={() => setStep(1)}
+              onClick={() => goToStep(1)}
               style={{
                 backgroundColor: '#FFFFFF',
                 color: '#475569',

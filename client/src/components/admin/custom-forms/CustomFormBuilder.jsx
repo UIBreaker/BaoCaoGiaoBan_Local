@@ -681,7 +681,7 @@ const CustomFormBuilder = ({ initialForm, onCancel, onSaved }) => {
       {/* TAB 2: THIẾT KẾ TRƯỜNG DỮ LIỆU (ENTERPRISE FIELD PALETTE & CANVAS)       */}
       {/* ========================================================================= */}
       {activeTab === 'fields' && (
-        <div style={{
+        <div className="builder-columns" style={{
           display: 'grid',
           gridTemplateColumns: '320px 1fr',
           gap: '1.25rem',

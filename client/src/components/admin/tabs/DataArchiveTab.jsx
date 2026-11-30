@@ -496,7 +496,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
       {/* 📊 STORAGE METRICS BAR */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
         gap: '1rem'
       }}>
         <div style={{ background: '#FFFFFF', padding: '1rem 1.2rem', borderRadius: '16px', border: '1.5px solid #E2E8F0', boxShadow: '0 4px 12px rgba(0,0,0,0.03)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
@@ -650,7 +650,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
 
       {/* 📁 LEVEL 1: YEARS GRID (3D FOLDERS) */}
       {!loadingTree && currentLevel === 'years' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1.5rem' }}>
           {treeData.filter(y => !searchTerm || y.year.includes(searchTerm) || y.label.toLowerCase().includes(searchTerm.toLowerCase())).map(y => (
             <ArchiveFolderCard
               key={y.year}
@@ -673,7 +673,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
 
       {/* 📁 LEVEL 2: MONTHS GRID (3D FOLDERS) */}
       {currentLevel === 'months' && selectedYear && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1.5rem' }}>
           {selectedYear.months?.filter(m => !searchTerm || m.month.includes(searchTerm) || m.label.toLowerCase().includes(searchTerm.toLowerCase())).map(m => (
             <ArchiveFolderCard
               key={m.month}
@@ -696,7 +696,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
 
       {/* 📁 LEVEL 3: DAYS GRID (3D FOLDERS) */}
       {currentLevel === 'days' && selectedMonth && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1.5rem' }}>
           {selectedMonth.days?.filter(d => !searchTerm || d.date.includes(searchTerm) || d.label.toLowerCase().includes(searchTerm.toLowerCase())).map(d => (
             <ArchiveFolderCard
               key={d.date}
@@ -804,7 +804,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
           </div>
 
           {/* 🗂️ 5 DISTINCT 3D FOLDERS SECTION GRID */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.4rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '1.4rem' }}>
             
             {/* Folder 1: Báo Cáo 12 Khoa */}
             <div style={{ background: '#FFFFFF', borderRadius: '18px', border: '1.5px solid #E2E8F0', padding: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', boxShadow: '0 4px 12px rgba(0,0,0,0.03)' }}>
@@ -991,7 +991,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
                     </button>
                   </div>
                   
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: '0.65rem' }}>
                     {(dayDetails?.reports || []).map(r => (
                       <div key={r.id} style={{ padding: '0.75rem', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', fontSize: '0.8rem' }}>
                         <div style={{ fontWeight: '800', color: '#0F2C59' }}>{r.department_name || r.department_code}</div>
@@ -1017,7 +1017,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
                     </button>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: '1rem' }}>
                     {(dayDetails?.reports || []).map((r, rIdx) => {
                       const rawForm = (() => {
                         const raw = r.report_data || r.form_data || r.formData || r.reportData || {};
@@ -1282,7 +1282,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
                   </div>
 
                   {/* Summary Count Bar */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', marginBottom: '1.2rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))', gap: '0.75rem', marginBottom: '1.2rem' }}>
                     <div style={{ padding: '0.75rem', backgroundColor: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '10px' }}>
                       <div style={{ fontSize: '0.74rem', color: '#1E40AF', fontWeight: '800' }}>CA PHẪU THUẬT</div>
                       <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#0F2C59', marginTop: '2px' }}>{dayDetails?.surgeryCases?.length || 0}</div>
@@ -1400,7 +1400,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
                       Không có ghi nhận nhân sự tăng cường thêm giờ.
                     </div>
                   ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.65rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '0.65rem' }}>
                       {dayDetails.overtimeStaffList.map((st, sIdx) => (
                         <div key={sIdx} style={{ padding: '0.65rem 0.85rem', backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '8px', fontSize: '0.78rem' }}>
                           <strong style={{ color: '#065F46' }}>{st.staffName}</strong> ({st.time || 'Ca trực'}) - Khoa: {st.departmentName}
@@ -1792,7 +1792,7 @@ ${emailNotes ? `Ghi chú từ Admin: ${emailNotes}\n\n` : ''}Hồ sơ chi tiết
               </div>
 
               {/* Data Highlights Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.45rem', textAlign: 'center' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))', gap: '0.45rem', textAlign: 'center' }}>
                 <div style={{ background: '#F8FAFC', padding: '0.55rem 0.3rem', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
                   <div style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: '600' }}>Khoa nộp</div>
                   <div style={{ fontSize: '0.95rem', fontWeight: '900', color: '#0284C7', marginTop: '2px' }}>{successModalData.submittedCount}</div>

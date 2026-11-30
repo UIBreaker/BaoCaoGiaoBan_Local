@@ -32,7 +32,7 @@ const YHocCoTruyenForm = ({ formData, setFormData }) => {
       <div className="form-section">
         <h3 className="section-title">THỐNG KÊ BỆNH NHÂN</h3>
         <div style={{ overflowX: 'auto' }}>
-          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
+          <table className="data-table clinical-counts" style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
             <thead>
               <tr>
                 <th style={{ border: '1px solid #ddd', padding: '8px' }}>Loại</th>
@@ -45,17 +45,17 @@ const YHocCoTruyenForm = ({ formData, setFormData }) => {
             <tbody>
               <tr>
                 <td style={{ border: '1px solid #ddd', padding: '8px', fontWeight: 'bold' }}>Nội trú</td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={noiTru.benhCu || ''} onChange={(e) => handleNoiTruChange('benhCu', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={noiTru.benhMoi || ''} onChange={(e) => handleNoiTruChange('benhMoi', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={noiTru.xuat || ''} onChange={(e) => handleNoiTruChange('xuat', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={noiTru.hienCon || ''} onChange={(e) => handleNoiTruChange('hienCon', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Bệnh cũ" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Nội trú – Bệnh cũ" inputMode="numeric" type="number" min="0" step="1" value={noiTru.benhCu ?? ''} onChange={(e) => handleNoiTruChange('benhCu', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Bệnh mới" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Nội trú – Bệnh mới" inputMode="numeric" type="number" min="0" step="1" value={noiTru.benhMoi ?? ''} onChange={(e) => handleNoiTruChange('benhMoi', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Xuất" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Nội trú – Xuất" inputMode="numeric" type="number" min="0" step="1" value={noiTru.xuat ?? ''} onChange={(e) => handleNoiTruChange('xuat', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Hiện còn" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Nội trú – Hiện còn" inputMode="numeric" type="number" min="0" step="1" value={noiTru.hienCon ?? ''} onChange={(e) => handleNoiTruChange('hienCon', e.target.value)} style={{ width: '100%' }} /></td>
               </tr>
               <tr>
                 <td style={{ border: '1px solid #ddd', padding: '8px', fontWeight: 'bold' }}>Ngoại trú</td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={ngoaiTru.benhCu || ''} onChange={(e) => handleNgoaiTruChange('benhCu', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={ngoaiTru.benhMoi || ''} onChange={(e) => handleNgoaiTruChange('benhMoi', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={ngoaiTru.xuat || ''} onChange={(e) => handleNgoaiTruChange('xuat', e.target.value)} style={{ width: '100%' }} /></td>
-                <td style={{ border: '1px solid #ddd', padding: '8px' }}><input type="number" min="0" step="1" value={ngoaiTru.hienCon || ''} onChange={(e) => handleNgoaiTruChange('hienCon', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Bệnh cũ" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Ngoại trú – Bệnh cũ" inputMode="numeric" type="number" min="0" step="1" value={ngoaiTru.benhCu ?? ''} onChange={(e) => handleNgoaiTruChange('benhCu', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Bệnh mới" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Ngoại trú – Bệnh mới" inputMode="numeric" type="number" min="0" step="1" value={ngoaiTru.benhMoi ?? ''} onChange={(e) => handleNgoaiTruChange('benhMoi', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Xuất" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Ngoại trú – Xuất" inputMode="numeric" type="number" min="0" step="1" value={ngoaiTru.xuat ?? ''} onChange={(e) => handleNgoaiTruChange('xuat', e.target.value)} style={{ width: '100%' }} /></td>
+                <td data-label="Hiện còn" style={{ border: '1px solid #ddd', padding: '8px' }}><input aria-label="Ngoại trú – Hiện còn" inputMode="numeric" type="number" min="0" step="1" value={ngoaiTru.hienCon ?? ''} onChange={(e) => handleNgoaiTruChange('hienCon', e.target.value)} style={{ width: '100%' }} /></td>
               </tr>
             </tbody>
           </table>

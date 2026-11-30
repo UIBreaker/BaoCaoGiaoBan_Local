@@ -594,7 +594,7 @@ const AnalyticsTab = ({ initialDate = '' }) => {
       </div>
 
       {/* ================= 3. CHARTS GRID (2 COLUMNS) ================= */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '1.25rem' }}>
+      <div className="admin-chart-grid" style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '1.25rem' }}>
         
         {/* Chart 1: Time Series Trend Chart */}
         <div style={{

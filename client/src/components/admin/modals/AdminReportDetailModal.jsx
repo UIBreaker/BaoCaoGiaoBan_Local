@@ -153,7 +153,7 @@ const AdminReportDetailModal = ({
   const DeptFormComponent = DEPARTMENT_FORMS[modalDept.departmentCode];
 
   const modalContent = (
-    <div
+    <div className="admin-report-overlay"
       style={{
         position: 'fixed',
         inset: 0,
@@ -168,7 +168,8 @@ const AdminReportDetailModal = ({
       }}
     >
       <div
-        className="card"
+        className="card admin-report-dialog"
+        role="dialog" aria-modal="true" aria-label={modalDept.departmentName}
         style={{
           width: '100%',
           maxWidth: '1240px',
@@ -315,7 +316,7 @@ const AdminReportDetailModal = ({
               </>
             )}
 
-            <button
+            <button aria-label="Đóng chi tiết báo cáo"
               onClick={onClose}
               style={{
                 background: 'none',
@@ -379,7 +380,7 @@ const AdminReportDetailModal = ({
                 </h4>
 
                 {/* Core Shift Info */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '1rem' }}>
                   <div>
                     <label style={{ fontSize: '0.8rem', fontWeight: '700', color: '#64748B', display: 'block', marginBottom: '0.25rem' }}>
                       Bác sĩ trực chính
@@ -490,7 +491,7 @@ const AdminReportDetailModal = ({
                           {(editHeader?.overtimeStaff || []).map((ot, otIdx) => (
                             <div
                               key={ot.id || otIdx}
-                              style={{
+                              className="shift-overtime" style={{
                                 display: 'grid',
                                 gridTemplateColumns: '1.5fr 1fr auto',
                                 gap: '0.65rem',
@@ -542,7 +543,7 @@ const AdminReportDetailModal = ({
                   ) : (
                     <div>
                       {(editHeader?.overtimeStaff || []).length > 0 ? (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.65rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.65rem' }}>
                           {(editHeader?.overtimeStaff || []).map((ot, otIdx) => (
                             <div
                               key={otIdx}
@@ -685,7 +686,7 @@ const AdminReportDetailModal = ({
                           {isEditing ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                               {/* Row 1: Demographics */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#78350F', display: 'block', marginBottom: '0.2rem' }}>Họ và tên BN *</label>
                                   <input type="text" placeholder="VD: Nguyễn Văn A" value={pName} onChange={(e) => handleTransferCaseChange(idx, 'patientName', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem' }} />
@@ -705,7 +706,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 2: Reasons & Clinical */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#78350F', display: 'block', marginBottom: '0.2rem' }}>Lý do vào viện / chuyển viện</label>
                                   <textarea rows={2} placeholder="Nhập lý do vào viện..." value={reason} onChange={(e) => handleTransferCaseChange(idx, 'reason', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -721,7 +722,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 3: Diagnosis & Treatment */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#78350F', display: 'block', marginBottom: '0.2rem' }}>Chẩn đoán xác định *</label>
                                   <textarea rows={2} placeholder="Nhập chẩn đoán xác định..." value={diag} onChange={(e) => handleTransferCaseChange(idx, 'diagnosis', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -756,7 +757,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Medical Grid */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
                                 <div style={{ backgroundColor: '#FFFFFF', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
                                   <div style={{ fontWeight: '700', color: '#475569', marginBottom: '0.2rem' }}>⏰ Lý do vào viện & Chuyển:</div>
                                   <div style={{ color: '#0F172A', fontWeight: '600' }}>{reason || '—'}</div>
@@ -876,7 +877,7 @@ const AdminReportDetailModal = ({
                           {isEditing ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                               {/* Row 1: Demographics */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#1E3A8A', display: 'block', marginBottom: '0.2rem' }}>Họ và tên BN *</label>
                                   <input type="text" placeholder="VD: Trần Văn B" value={pName} onChange={(e) => handleSurgeryCaseChange(idx, 'patientName', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem' }} />
@@ -896,7 +897,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 2: Reasons & Clinical */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#1E3A8A', display: 'block', marginBottom: '0.2rem' }}>Giờ vào / Lý do vào viện</label>
                                   <textarea rows={2} placeholder="Lý do vào mổ..." value={reason} onChange={(e) => handleSurgeryCaseChange(idx, 'reason', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -912,7 +913,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 3: Surgical Diagnosis & Plan */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#1E3A8A', display: 'block', marginBottom: '0.2rem' }}>Chẩn đoán trước mổ *</label>
                                   <textarea rows={2} placeholder="Chẩn đoán trước phẫu thuật..." value={preDiag} onChange={(e) => handleSurgeryCaseChange(idx, 'preoperativeDiagnosis', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -947,7 +948,7 @@ const AdminReportDetailModal = ({
                           ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                               {/* Pre/Post Op Diagnosis Box */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.75rem' }}>
                                 <div style={{ backgroundColor: '#EFF6FF', border: '1.5px solid #BFDBFE', borderLeft: '5px solid #2563EB', borderRadius: '8px', padding: '0.6rem 0.9rem' }}>
                                   <div style={{ fontSize: '0.78rem', fontWeight: '800', color: '#1E40AF', textTransform: 'uppercase', marginBottom: '2px' }}>🔪 Chẩn Đoán Trước Mổ:</div>
                                   <div style={{ fontSize: '0.92rem', fontWeight: '900', color: '#1E3A8A' }}>{preDiag || '—'}</div>
@@ -959,7 +960,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Medical Details */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
                                 <div style={{ backgroundColor: '#FFFFFF', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
                                   <div style={{ fontWeight: '700', color: '#475569', marginBottom: '0.2rem' }}>📋 Lệnh mổ / Hội chẩn:</div>
                                   <div style={{ color: '#0F172A', fontWeight: '600' }}>{order || '—'}</div>
@@ -1071,7 +1072,7 @@ const AdminReportDetailModal = ({
                           {isEditing ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                               {/* Row 1: Demographics */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#991B1B', display: 'block', marginBottom: '0.2rem' }}>Họ và tên BN *</label>
                                   <input type="text" placeholder="Họ và tên..." value={pName} onChange={(e) => handleDeathCaseChange(idx, 'patientName', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem' }} />
@@ -1091,7 +1092,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 2: Status & History */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#991B1B', display: 'block', marginBottom: '0.2rem' }}>Tình trạng lúc vào viện</label>
                                   <textarea rows={2} placeholder="Hôn mê, ngưng tim ngưng thở..." value={admStatus} onChange={(e) => handleDeathCaseChange(idx, 'admissionStatus', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -1107,7 +1108,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 3: Diagnosis & Treatment */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#991B1B', display: 'block', marginBottom: '0.2rem' }}>Chẩn đoán tử vong *</label>
                                   <textarea rows={2} placeholder="Nguyên nhân / Chẩn đoán tử vong..." value={diag} onChange={(e) => handleDeathCaseChange(idx, 'diagnosis', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -1142,7 +1143,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Medical Details */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
                                 <div style={{ backgroundColor: '#FFFFFF', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
                                   <div style={{ fontWeight: '700', color: '#475569', marginBottom: '0.2rem' }}>🩺 Tình trạng lúc vào & Tiền sử:</div>
                                   <div style={{ color: '#0F172A' }}>{admStatus ? `Vào: ${admStatus}` : ''} {history ? ` | Tiền sử: ${history}` : ''} {!admStatus && !history ? '—' : ''}</div>
@@ -1254,7 +1255,7 @@ const AdminReportDetailModal = ({
                           {isEditing ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                               {/* Row 1: Demographics */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#5B21B6', display: 'block', marginBottom: '0.2rem' }}>Họ và tên BN *</label>
                                   <input type="text" placeholder="Họ và tên..." value={pName} onChange={(e) => handleCriticalCaseChange(idx, 'patientName', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem' }} />
@@ -1274,7 +1275,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 2: History & Clinical */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#5B21B6', display: 'block', marginBottom: '0.2rem' }}>Tiền sử bệnh lý</label>
                                   <textarea rows={2} placeholder="Tiền căn nội/ngoại khoa..." value={history} onChange={(e) => handleCriticalCaseChange(idx, 'medicalHistory', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -1290,7 +1291,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Row 3: Diagnosis & Treatment */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '0.75rem' }}>
                                 <div>
                                   <label style={{ fontSize: '0.78rem', fontWeight: '700', color: '#5B21B6', display: 'block', marginBottom: '0.2rem' }}>Chẩn đoán xác định *</label>
                                   <textarea rows={2} placeholder="Chẩn đoán bệnh..." value={diag} onChange={(e) => handleCriticalCaseChange(idx, 'diagnosis', e.target.value)} className="form-control" style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }} />
@@ -1331,7 +1332,7 @@ const AdminReportDetailModal = ({
                               </div>
 
                               {/* Medical Details */}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
                                 <div style={{ backgroundColor: '#FFFFFF', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
                                   <div style={{ fontWeight: '700', color: '#475569', marginBottom: '0.2rem' }}>🩺 Tiền sử & Lâm sàng:</div>
                                   <div style={{ color: '#0F172A' }}>{history ? `Tiền sử: ${history}` : ''} {clinical ? ` | LS: ${clinical}` : ''} {!history && !clinical ? '—' : ''}</div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useContext, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
@@ -80,13 +80,38 @@ const AdminDashboard = () => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   // Collapsible Sidebar State (persisted in localStorage)
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
+  const [desktopCollapsed, setIsSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem('admin_sidebar_collapsed') === 'true';
     } catch {
       return false;
     }
   });
+
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+  const isSidebarCollapsed = desktopCollapsed && !mobileDrawerOpen;
+  const menuButton = useRef(null);
+  const closeMenuButton = useRef(null);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeMenuButton.current?.focus();
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    const desktop = window.matchMedia('(min-width: 961px)');
+    const closeOnDesktop = () => { if (desktop.matches) setMobileDrawerOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+      desktop.removeEventListener('change', closeOnDesktop);
+      menuButton.current?.focus();
+    };
+  }, [mobileDrawerOpen]);
 
   const toggleSidebar = () => {
     setIsSidebarCollapsed(prev => {
@@ -699,7 +724,7 @@ const AdminDashboard = () => {
       )}
       
       {/* ================= 1. LEFT SIDEBAR (Collapsible Dark Navy Gradient) ================= */}
-      <aside className={`admin-sidebar-drawer ${mobileDrawerOpen ? 'open' : ''}`} style={{
+      <aside id="admin-navigation" aria-label="Điều hướng quản trị" className={`admin-sidebar-drawer ${mobileDrawerOpen ? 'open' : ''}`} style={{
         width: isSidebarCollapsed ? '72px' : '240px',
         minWidth: isSidebarCollapsed ? '72px' : '240px',
         transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
@@ -749,10 +774,13 @@ const AdminDashboard = () => {
               />
             </div>
 
+            <button type="button" className="drawer-close" ref={closeMenuButton}
+              onClick={() => setMobileDrawerOpen(false)} aria-label="Đóng menu điều hướng">×</button>
             {/* In-sidebar Collapse button */}
             {!isSidebarCollapsed && (
               <button
                 type="button"
+                className="desktop-sidebar-toggle"
                 onClick={toggleSidebar}
                 style={{
                   backgroundColor: 'rgba(255, 255, 255, 0.12)',
@@ -781,6 +809,7 @@ const AdminDashboard = () => {
             <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
               <button
                 type="button"
+                className="desktop-sidebar-toggle"
                 onClick={toggleSidebar}
                 style={{
                   backgroundColor: 'rgba(255, 255, 255, 0.15)',
@@ -1207,7 +1236,7 @@ const AdminDashboard = () => {
       </aside>
 
       {/* ================= 2. MAIN CONTENT WRAPPER ================= */}
-      <div className="admin-main-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'hidden', marginLeft: isSidebarCollapsed ? '72px' : '240px', transition: 'margin-left 0.3s cubic-bezier(0.16, 1, 0.3, 1)' }}>
+      <div inert={mobileDrawerOpen || undefined} className="admin-main-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'hidden', marginLeft: isSidebarCollapsed ? '72px' : '240px', transition: 'margin-left 0.3s cubic-bezier(0.16, 1, 0.3, 1)' }}>
         
         {/* Top Header Bar */}
         <header style={{
@@ -1228,7 +1257,10 @@ const AdminDashboard = () => {
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              className="show-flex-mobile"
+              className="drawer-trigger"
+              ref={menuButton}
+              aria-expanded={mobileDrawerOpen}
+              aria-controls="admin-navigation"
               style={{
                 backgroundColor: '#0F2C59',
                 color: '#FFFFFF',
@@ -1258,10 +1290,12 @@ const AdminDashboard = () => {
           </div>
 
           {/* Action Controls */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <div className="admin-tools" data-expanded={mobileActionsOpen} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            {activeTab === 'reports' && <ReportCalendar value={date} onChange={setDate} />}
+            <button type="button" className="admin-tools-toggle" aria-expanded={mobileActionsOpen}
+              onClick={() => setMobileActionsOpen(open => !open)}>Tác vụ <span aria-hidden="true">{mobileActionsOpen ? '▴' : '▾'}</span></button>
             {activeTab === 'reports' && (
               <>
-                <ReportCalendar value={date} onChange={setDate} />
 
                 {/* Toggle Lock All Reports */}
                 <button

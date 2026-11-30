@@ -18,7 +18,8 @@ import {
 } from 'react-icons/fa';
 import CaseImageUploader from '../common/CaseImageUploader';
 
-const CriticalCaseForm = ({ 
+const CriticalCaseForm = ({
+  id,
   criticalCases = [], 
   setCriticalCases, 
   departmentName = '',
@@ -144,7 +145,7 @@ ${symptoms ? `- Lâm sàng: ${symptoms}\n` : ''}${tests ? `- Cận lâm sàng: $
   };
 
   return (
-    <div className="form-section animate-fade-in" style={{
+    <div id={id} tabIndex={id ? -1 : undefined} className="form-section animate-fade-in" style={{
       marginTop: '1.5rem',
       borderLeft: '4px solid #7C3AED',
       borderRadius: 'var(--radius-md)',
@@ -280,7 +281,7 @@ ${symptoms ? `- Lâm sàng: ${symptoms}\n` : ''}${tests ? `- Cận lâm sàng: $
                   <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                     
                     {/* Hàng 1: Họ tên + Tuổi + Địa chỉ */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
                       <div className="form-group">
                         <label style={{ color: '#4C1D95', fontWeight: '700', fontSize: '0.85rem' }}>
                           <FaUserInjured style={{ marginRight: '0.35rem', color: '#7C3AED' }} />
@@ -325,7 +326,7 @@ ${symptoms ? `- Lâm sàng: ${symptoms}\n` : ''}${tests ? `- Cận lâm sàng: $
                     </div>
 
                     {/* Hàng 2: Thời gian vào viện (VV) + Tiền căn */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
                       <div className="form-group">
                         <label style={{ color: '#4C1D95', fontWeight: '700', fontSize: '0.85rem' }}>
                           <FaClock style={{ marginRight: '0.35rem', color: '#7C3AED' }} />
@@ -356,7 +357,7 @@ ${symptoms ? `- Lâm sàng: ${symptoms}\n` : ''}${tests ? `- Cận lâm sàng: $
                     </div>
 
                     {/* Hàng 3: Lâm sàng & Cận lâm sàng */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
+                    <div className="case-field-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
                       <div className="form-group">
                         <label style={{ color: '#4C1D95', fontWeight: '700', fontSize: '0.85rem' }}>
                           Lâm Sàng / Triệu Chứng / Sinh Hiệu Lúc Vào

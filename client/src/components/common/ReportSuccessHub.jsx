@@ -202,7 +202,7 @@ const ReportSuccessHub = ({
   const syncHash = `TTYT-BL-SYNC-${(reportDate || '').replace(/-/g, '')}-${(departmentCode || 'DEPT').toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
   return (
-    <div style={{
+    <div className="shift-receipt" style={{
       height: '100vh',
       maxHeight: '100vh',
       width: '100vw',
@@ -245,7 +245,7 @@ const ReportSuccessHub = ({
       `}</style>
 
       {/* Main Holographic Telemetry Hub Card (Compact Single-Page Layout) */}
-      <div 
+      <div className="shift-receipt-card"
         style={{
           width: '100%',
           maxWidth: '880px',
@@ -391,7 +391,7 @@ const ReportSuccessHub = ({
         </div>
 
         {/* 2. HUD GRID: 4 COMPACT PUSHED DATA METRICS CARDS */}
-        <div style={{
+        <div className="shift-receipt-grid" style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(4, 1fr)',
           gap: '0.55rem',
@@ -545,7 +545,7 @@ const ReportSuccessHub = ({
           </div>
 
           {/* Grid of Key Duty Staff & Date Info */}
-          <div style={{
+          <div className="shift-receipt-grid" style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(4, 1fr)',
             gap: '0.6rem',

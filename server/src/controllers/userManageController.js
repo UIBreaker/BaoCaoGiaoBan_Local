@@ -3,6 +3,18 @@ const { randomBytes } = require('node:crypto');
 const pool = require('../config/db');
 const { findLogin, sessionData } = require('./authController');
 const { accountKey, onlineAccounts } = require('../services/accountPresence');
+const officialDepartments = require('../config/officialDepartments');
+
+const deleteConfirmation = 'XAC NHAN XOA';
+const protectedCodes = new Set([...officialDepartments.map(department => department.code), 'admin', 'khnv']);
+const protectedAdminNames = new Set(['admin', 'khnv', 'khnv.bvbl']);
+
+function isCoreAccount(source, account) {
+  return source === 'core' && (
+    protectedCodes.has(String(account.department_code).trim().toLowerCase()) ||
+    protectedAdminNames.has(String(account.username).trim().toLowerCase())
+  );
+}
 
 const DEPARTMENT_NAMES = {
   personal: 'Tài khoản cá nhân',
@@ -182,7 +194,8 @@ const getAccountDirectory = async (req, res, next) => {
     const data = rows.map(({ auth_version, ...row }) => ({
       ...row,
       online: row.status === 'active' && online.has(accountKey(row.source, row.id, auth_version)),
-      current: row.id === req.user.userId && row.source === req.user.source
+      current: row.id === req.user.userId && row.source === req.user.source,
+      deleteProtected: isCoreAccount(row.source, row)
     }));
     res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
@@ -218,26 +231,49 @@ const updateApproval = status => async (req, res, next) => {
 
 const changeAccess = (source, remove = false) => async (req, res, next) => {
   const id = Number(req.params.id);
-  const { status } = req.body || {};
+  const { status, adminPassword, confirmation } = req.body || {};
   if (!Number.isSafeInteger(id) || id < 1 || (!remove && !['active', 'suspended'].includes(status))) {
     return res.status(400).json({ success: false, error: 'Yêu cầu thay đổi trạng thái không hợp lệ.' });
   }
   if (source === req.user.source && id === req.user.userId) {
     return res.status(409).json({ success: false, error: 'Không thể khóa hoặc xóa tài khoản bạn đang sử dụng.' });
   }
+  if (remove && (confirmation !== deleteConfirmation ||
+      typeof adminPassword !== 'string' || !adminPassword || adminPassword.length > 256)) {
+    return res.status(400).json({ success: false, error: 'Hãy nhập mật khẩu quản trị và đúng cụm XAC NHAN XOA.' });
+  }
 
   const table = source === 'core' ? 'users' : 'system_users';
   const connection = await pool.getConnection().catch(next);
   if (!connection) return;
   try {
+    if (remove) {
+      const actorTable = req.user.source === 'core' ? 'users' : 'system_users';
+      const [[actor]] = await connection.query(
+        "SELECT password_hash FROM ?? WHERE id = ? AND auth_version = ? AND role = 'admin' AND status = 'active' AND deleted_at IS NULL",
+        [actorTable, req.user.userId, req.user.authVersion]
+      );
+      if (!actor || !(await bcrypt.compare(adminPassword, actor.password_hash))) {
+        return res.status(403).json({ success: false, error: 'Mật khẩu quản trị không đúng hoặc phiên đăng nhập đã thay đổi.' });
+      }
+    }
     await connection.beginTransaction();
     // Lock administrator rows in the same order so simultaneous actions leave an active administrator.
-    const [coreAdmins] = await connection.query("SELECT id FROM users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
-    const [systemAdmins] = await connection.query("SELECT id FROM system_users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
-    const [[account]] = await connection.query('SELECT role, status FROM ?? WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [table, id]);
+    const [coreAdmins] = await connection.query("SELECT id, auth_version FROM users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
+    const [systemAdmins] = await connection.query("SELECT id, auth_version FROM system_users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
+    const activeAdmins = req.user.source === 'core' ? coreAdmins : systemAdmins;
+    if (remove && !activeAdmins.some(admin => admin.id === req.user.userId && admin.auth_version === req.user.authVersion)) {
+      await connection.rollback();
+      return res.status(403).json({ success: false, error: 'Phiên quản trị đã thay đổi. Vui lòng đăng nhập lại.' });
+    }
+    const [[account]] = await connection.query('SELECT username, department_code, role, status FROM ?? WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [table, id]);
     if (!account) {
       await connection.rollback();
       return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
+    }
+    if (remove && isCoreAccount(source, account)) {
+      await connection.rollback();
+      return res.status(403).json({ success: false, error: 'Tài khoản cốt lõi được bảo vệ khỏi thao tác xóa.' });
     }
     if ((remove || status === 'suspended') && account.role === 'admin' && account.status === 'active' && coreAdmins.length + systemAdmins.length < 2) {
       await connection.rollback();

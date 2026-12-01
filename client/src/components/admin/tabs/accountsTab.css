@@ -170,6 +170,10 @@
 .accounts-dialog p { margin: .5rem 0; color: var(--account-muted); font-size: .9rem; }
 .accounts-dialog .accounts-dialog-account { color: var(--account-ink); font-weight: 750; overflow-wrap: anywhere; }
 .accounts-dialog .accounts-error { color: #9a2330; }
+.accounts-confirmation { display: grid; gap: .75rem; margin: .95rem 0 0; padding: 0; border: 0; }
+.accounts-confirmation label { display: grid; gap: .35rem; color: var(--account-ink); font-size: .85rem; font-weight: 700; }
+.accounts-confirmation input { width: 100%; min-height: 2.5rem; box-sizing: border-box; padding: .55rem .7rem; border: 1px solid var(--account-border); border-radius: 8px; color: var(--account-ink); background: #f7faff; font: inherit; }
+.accounts-confirmation code { padding: .15rem .35rem; border-radius: 4px; color: #9a2330; background: #fff2f3; }
 .accounts-dialog-footer, .accounts-secret { display: flex; justify-content: flex-end; gap: .55rem; margin-top: 1rem; }
 .accounts-secret input { width: 100%; min-width: 0; padding: .45rem; border: 1px solid var(--account-border); border-radius: 8px; font-family: monospace; background: #f3f7ff; }
 .accounts-primary, .accounts-primary:hover:not(:disabled) { background: #1d58ce; color: #fff; border-color: #1d58ce; }

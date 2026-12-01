@@ -25,8 +25,8 @@ const systemUserService = {
     const response = await api.post(`/admin/system-users/${id}/reset-password`);
     return response.data;
   },
-  deleteSystemUser: async (id) => {
-    const response = await api.delete(`/admin/system-users/${id}`);
+  deleteSystemUser: async (id, { adminPassword, confirmation }) => {
+    const response = await api.delete(`/admin/system-users/${id}`, { data: { adminPassword, confirmation } });
     return response.data;
   }
 };

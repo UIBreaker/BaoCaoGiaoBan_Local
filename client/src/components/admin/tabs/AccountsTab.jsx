@@ -14,6 +14,7 @@ const statuses = {
   rejected: 'Đã từ chối'
 };
 const roles = { admin: 'Quản trị viên', department: 'Khoa phòng', staff: 'Nhân viên' };
+const deleteConfirmation = 'XAC NHAN XOA';
 const filters = [
   { key: 'all', label: 'Tất cả tài khoản', Icon: FaUsers, tone: 'blue' },
   { key: 'online', label: 'Đang trực tuyến', Icon: FaWifi, tone: 'green' },
@@ -40,7 +41,11 @@ function AccountActionDialog({ action, busy, error, secret, onCancel, onConfirm 
   const dialog = useRef(null);
   const secretField = useRef(null);
   const [copied, setCopied] = useState(false);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const { label, Icon, hint, danger } = actions[action.type];
+  const removing = action.type === 'remove';
+  const ready = !removing || (adminPassword && confirmation === deleteConfirmation);
 
   useEffect(() => {
     if (!dialog.current.open) dialog.current.showModal();
@@ -55,32 +60,59 @@ function AccountActionDialog({ action, busy, error, secret, onCancel, onConfirm 
     }
   };
 
+  const submit = event => {
+    event.preventDefault();
+    if (busy || secret || !ready) return;
+    if (removing) {
+      onConfirm({ adminPassword, confirmation });
+      setAdminPassword('');
+    } else {
+      onConfirm();
+    }
+  };
+
   return (
     <dialog ref={dialog} className="accounts-dialog" aria-labelledby="account-action-title" onCancel={event => {
       event.preventDefault();
       if (!busy) onCancel();
     }}>
-      <div className="accounts-dialog-icon"><Icon aria-hidden="true" /></div>
-      <h3 id="account-action-title">{secret ? 'Mật khẩu tạm thời' : label}</h3>
-      <p className="accounts-dialog-account">{action.account.username}</p>
-      <p>{secret ? 'Gửi mật khẩu này cho người sử dụng qua kênh nội bộ của đơn vị.' : hint}</p>
-      {error && <p className="accounts-error" role="alert">{error}</p>}
-      {secret && (
-        <div className="accounts-secret">
-          <input ref={secretField} value={secret} readOnly aria-label="Mật khẩu tạm thời" />
-          <button type="button" className="accounts-button" onClick={copyPassword}>
-            <FaCopy aria-hidden="true" /> {copied ? 'Đã sao chép' : 'Sao chép'}
-          </button>
-        </div>
-      )}
-      <div className="accounts-dialog-footer">
-        <button type="button" className="accounts-button" autoFocus onClick={onCancel} disabled={busy}>{secret ? 'Đóng' : 'Hủy'}</button>
-        {!secret && (
-          <button type="button" className={'accounts-button ' + (danger ? 'accounts-danger' : 'accounts-primary')} onClick={onConfirm} disabled={busy}>
-            {busy ? 'Đang xử lý…' : label}
-          </button>
+      <form onSubmit={submit} autoComplete="off">
+        <div className="accounts-dialog-icon"><Icon aria-hidden="true" /></div>
+        <h3 id="account-action-title">{secret ? 'Mật khẩu tạm thời' : label}</h3>
+        <p className="accounts-dialog-account">{action.account.username}</p>
+        <p>{secret ? 'Gửi mật khẩu này cho người sử dụng qua kênh nội bộ của đơn vị.' : hint}</p>
+        {error && <p className="accounts-error" role="alert">{error}</p>}
+        {removing && (
+          <fieldset className="accounts-confirmation" disabled={busy}>
+            <label>
+              Mật khẩu quản trị đang sử dụng
+              <input type="password" required maxLength={256} autoComplete="off" autoFocus
+                value={adminPassword} onChange={event => setAdminPassword(event.target.value)} />
+            </label>
+            <label>
+              Gõ <code>{deleteConfirmation}</code> để xác nhận
+              <input type="text" required maxLength={deleteConfirmation.length} spellCheck={false} autoCapitalize="characters"
+                value={confirmation} onChange={event => setConfirmation(event.target.value)} />
+            </label>
+          </fieldset>
         )}
-      </div>
+        {secret && (
+          <div className="accounts-secret">
+            <input ref={secretField} value={secret} readOnly aria-label="Mật khẩu tạm thời" />
+            <button type="button" className="accounts-button" onClick={copyPassword}>
+              <FaCopy aria-hidden="true" /> {copied ? 'Đã sao chép' : 'Sao chép'}
+            </button>
+          </div>
+        )}
+        <div className="accounts-dialog-footer">
+          <button type="button" className="accounts-button" autoFocus={!removing} onClick={onCancel} disabled={busy}>{secret ? 'Đóng' : 'Hủy'}</button>
+          {!secret && (
+            <button type="submit" className={'accounts-button ' + (danger ? 'accounts-danger' : 'accounts-primary')} disabled={busy || !ready}>
+              {busy ? 'Đang xử lý…' : label}
+            </button>
+          )}
+        </div>
+      </form>
     </dialog>
   );
 }
@@ -90,6 +122,8 @@ function AccountRow({ account, onAction, onChangeOwnPassword }) {
   const lock = suspended ? actions.unlock : actions.suspend;
   const LockIcon = lock.Icon;
   const displayName = account.full_name || account.department_name || account.username;
+  const deleteLabel = account.deleteProtected ? 'Tài khoản cốt lõi được bảo vệ khỏi xóa'
+    : account.current ? 'Bạn đang sử dụng tài khoản này' : 'Xóa tài khoản';
   return (
     <tr>
       <td className="accounts-person-cell">
@@ -138,9 +172,8 @@ function AccountRow({ account, onAction, onChangeOwnPassword }) {
             disabled={account.current} onClick={() => onAction(suspended ? 'unlock' : 'suspend', account)}>
             <LockIcon aria-hidden="true" />
           </button>
-          <button type="button" className="accounts-row-button accounts-remove" aria-label="Xóa tài khoản"
-            title={account.current ? 'Bạn đang sử dụng tài khoản này' : 'Xóa tài khoản'}
-            disabled={account.current} onClick={() => onAction('remove', account)}>
+          <button type="button" className="accounts-row-button accounts-remove" aria-label={deleteLabel}
+            title={deleteLabel} disabled={account.current || account.deleteProtected} onClick={() => onAction('remove', account)}>
             <FaTrashAlt aria-hidden="true" />
           </button>
         </div>
@@ -218,7 +251,7 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
     setActionError('');
   };
 
-  const confirmAction = async () => {
+  const confirmAction = async credentials => {
     const { account, type } = action;
     const { method, endpoint, body } = actions[type];
     const path = `/admin/${account.source === 'core' ? 'accounts' : 'system-users'}/${account.id}`;
@@ -226,7 +259,7 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
     setActionError('');
     setMessage('');
     try {
-      const { data } = await api.request({ url: endpoint ? path + '/' + endpoint : path, method, data: body });
+      const { data } = await api.request({ url: endpoint ? path + '/' + endpoint : path, method, data: credentials || body });
       setMessage(data.message);
       if (data.data?.temporaryPassword) setSecret(data.data.temporaryPassword);
       else closeDialog();

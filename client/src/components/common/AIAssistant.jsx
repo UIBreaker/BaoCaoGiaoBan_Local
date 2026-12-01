@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FaRobot, FaTimes, FaPaperPlane, FaUserShield, FaKey, FaQuestionCircle, FaHospital, FaCode, FaCheck, FaInfoCircle } from 'react-icons/fa';
+import { FaRobot, FaTimes, FaPaperPlane, FaCheck, FaKey } from 'react-icons/fa';
 
 const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
-const loginHint = dept => 'Tên đăng nhập của ' + dept.name + ': ' + dept.code +
-  '.\n\nBấm “Điền thông tin đăng nhập”. Nếu trình duyệt đã lưu mật khẩu của khoa, chọn tài khoản đó khi được hỏi rồi bấm “Đăng nhập hệ thống”. Lần đầu, nhập mật khẩu riêng do KHNV cấp và lưu trên trình duyệt của máy khoa.';
+const loginHint = dept => dept.code
+  ? `${dept.name}\nTên đăng nhập: ${dept.code}\n\nNếu chưa lưu mật khẩu trên thiết bị này, hãy dùng mật khẩu hiện tại của khoa. Nếu không nhớ, gửi yêu cầu cho KHNV.`
+  : `${dept.name} hiện chưa có tài khoản đang hoạt động. Vui lòng liên hệ KHNV.`;
 
 const INITIAL_MESSAGES = [
   {
@@ -13,8 +14,7 @@ const INITIAL_MESSAGES = [
   },
   {
     sender: 'ai',
-    text: '💡 Bạn đang công tác tại Khoa/Phòng nào? Hãy chọn khoa bên dưới để tìm tên đăng nhập đang dùng cho khoa',
-    showDeptPicker: true,
+    text: 'Bấm “Tìm tên đăng nhập của khoa” để chọn khoa và điền thông tin đăng nhập.',
     time: 'Vừa xong'
   }
 ];
@@ -28,7 +28,7 @@ const QUICK_QUESTIONS = [
   { id: 'test_ui_guide', label: '🧪 Chạy Test Playwright UI Mode' }
 ];
 
-const AIAssistant = ({ onAutoFillLogin }) => {
+const AIAssistant = ({ onAutoFillLogin, onForgotPassword }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [departments, setDepartments] = useState([]);
   const [directoryError, setDirectoryError] = useState(false);
@@ -44,7 +44,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
       })
       .then(result => {
         if (!Array.isArray(result.data)) throw new Error('Invalid directory');
-        setDepartments(result.data);
+        if (!controller.signal.aborted) setDepartments(result.data);
       })
       .catch(error => { if (error.name !== 'AbortError') setDirectoryError(true); });
     return () => controller.abort();
@@ -53,18 +53,14 @@ const AIAssistant = ({ onAutoFillLogin }) => {
   const [messages, setMessages] = useState(INITIAL_MESSAGES);
   const [inputVal, setInputVal] = useState('');
   const [showNotificationBadge, setShowNotificationBadge] = useState(true);
-  const messagesEndRef = useRef(null);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const chatBody = useRef(null);
 
   useEffect(() => {
     if (isOpen) {
-      scrollToBottom();
+      chatBody.current?.scrollTo({ top: chatBody.current.scrollHeight, behavior: 'smooth' });
       setShowNotificationBadge(false);
     }
-  }, [messages, isOpen]);
+  }, [messages, departments, isOpen]);
 
   const handleSelectDept = (dept) => {
     const userMsg = { sender: 'user', text: `Tôi thuộc ${dept.name}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
@@ -87,7 +83,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
       aiResponse = '👨‍💻 THÔNG TIN TÁC GIẢ & NHÀ PHÁT TRIỂN PHẦN MỀM:\n\n✨ Họ và tên: NGUYỄN VŨ NHẬT NAM\n🎓 Chức danh: Kỹ sư / Lập trình viên Frontend & Fullstack\n📅 Năm sinh: 2004\n🏥 Đơn vị công tác: Phòng Kế hoạch - Nghiệp vụ (KHNV) – Trung Tâm Y Tế Khu Vực Bình Long\n💻 Đơn vị phát triển phần mềm: Hệ Thống Báo Cáo Giao Ban Trực Tuyến – Trung Tâm Y Tế Khu Vực Bình Long\n\n🚀 Sứ mệnh & Đóng góp chuyển đổi số y tế:\n• Trực tiếp thiết kế kiến trúc và lập trình toàn bộ Hệ Thống Báo Cáo Giao Ban Trực Tuyến (React 18, Node.js Express, MySQL Local).\n• Tự động hóa quy trình nộp và tổng hợp số liệu cho toàn bộ 11 khoa lâm sàng và cận lâm sàng.\n• Xây dựng Động cơ Trình Chiếu Giao Ban Slide 4K chuyên dụng phục vụ các phiên họp giao ban định kỳ của Ban Giám Đốc.\n• Tích hợp Trợ Lý AI thông minh và Hệ thống kiểm thử tự động Playwright E2E đảm bảo phần mềm vận hành ổn định 24/7.';
     } else if (qId === 'dept_account') {
       userText = 'Tìm tên đăng nhập cho khoa của tôi';
-      aiResponse = '🔑 Bạn đang trực tại khoa nào dưới đây? Hãy nhấp vào tên khoa để xem tên đăng nhập đang dùng:';
+      aiResponse = 'Chọn một trong 12 khoa để xem tên đăng nhập.';
       showDepts = true;
     } else if (qId === 'lorem_guide') {
       userText = 'Cách dùng phím tắt lorem tự sinh chữ?';
@@ -134,7 +130,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
     else {
       const words = fold(query).split(/[^a-z0-9_.]+/).filter(Boolean);
       const phrase = ' ' + words.join(' ') + ' ';
-      matchedDept = departments.find(dept => words.includes(fold(dept.code)) || words.includes(fold(dept.key)))
+      matchedDept = departments.find(dept => (dept.code && words.includes(fold(dept.code))) || words.includes(fold(dept.key)))
         || [...departments].sort((a, b) => b.name.length - a.name.length).find(dept => {
           const name = fold(dept.name).replace(/^khoa\s+/, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
           return name && phrase.includes(' ' + name + ' ');
@@ -174,6 +170,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
           <button
             onClick={() => setIsOpen(true)}
             className="ai-floating-btn"
+            aria-label="Trợ lý y tế AI"
             style={{
               display: 'flex', alignItems: 'center', gap: '0.65rem',
               backgroundColor: '#0F2C59', color: '#FFFFFF',
@@ -243,6 +240,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
             </div>
             <button
               onClick={() => setIsOpen(false)}
+              aria-label="Đóng trợ lý"
               style={{ background: 'transparent', border: 'none', color: '#FFFFFF', cursor: 'pointer', fontSize: '1.1rem', opacity: 0.8 }}
             >
               <FaTimes />
@@ -250,7 +248,7 @@ const AIAssistant = ({ onAutoFillLogin }) => {
           </div>
 
           {/* Chat Messages Body */}
-          <div style={{
+          <div ref={chatBody} style={{
             flex: 1, overflowY: 'auto', padding: '1rem',
             backgroundColor: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '0.85rem'
           }}>
@@ -274,9 +272,10 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                   {msg.text}
 
                   {/* Auto-fill button if dept account provided */}
-                  {msg.deptData && onAutoFillLogin && (
+                  {msg.deptData?.code && index === messages.length - 1 && (
                     <div style={{ marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: '1px dashed #CBD5E1' }}>
                       <button
+                        type="button"
                         onClick={() => {
                           onAutoFillLogin(msg.deptData.code);
                           setIsOpen(false);
@@ -290,32 +289,42 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                       >
                         <FaCheck /> Điền thông tin đăng nhập
                       </button>
+                      <button type="button"
+                        onClick={() => { setIsOpen(false); onForgotPassword(msg.deptData.code); }}
+                        style={{
+                          width: '100%', marginTop: '0.45rem', padding: '0.4rem', border: '1px solid #BFDBFE',
+                          borderRadius: '6px', backgroundColor: '#EFF6FF', color: '#1D4ED8',
+                          fontWeight: '700', fontSize: '0.8rem', cursor: 'pointer'
+                        }}>
+                        <FaKey aria-hidden="true" /> Quên mật khẩu
+                      </button>
                     </div>
                   )}
                 </div>
 
                 {/* Department Picker Buttons Grid */}
-                {msg.showDeptPicker && (
-                  <div style={{
-                    marginTop: '0.6rem', display: 'flex', flexWrap: 'wrap', gap: '0.4rem', maxWidth: '100%'
+                {msg.showDeptPicker && index === messages.length - 1 && (
+                  <div role="group" aria-label="Danh sách 12 khoa" style={{
+                    marginTop: '0.6rem', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem', width: '100%'
                   }}>
                     {departments.length === 0 && (
                       <span>{directoryError ? 'Chưa tải được tên đăng nhập. Vui lòng liên hệ KHNV.' : 'Đang tải danh sách khoa…'}</span>
                     )}
                     {departments.map((dept) => (
                       <button
-                        key={dept.code}
+                        type="button"
+                        key={dept.key}
                         onClick={() => handleSelectDept(dept)}
                         style={{
-                          padding: '0.35rem 0.65rem', backgroundColor: '#FFFFFF',
+                          minHeight: '42px', padding: '0.35rem 0.65rem', backgroundColor: '#FFFFFF',
                           color: '#0F2C59', border: '1.5px solid #BFDBFE',
-                          borderRadius: '999px', fontSize: '0.75rem', fontWeight: '600',
+                          borderRadius: '9px', fontSize: '0.75rem', fontWeight: '600',
                           cursor: 'pointer', transition: 'all 0.15s'
                         }}
                         onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#EFF6FF'; e.currentTarget.style.borderColor = '#2563EB'; }}
                         onMouseOut={(e) => { e.currentTarget.style.backgroundColor = '#FFFFFF'; e.currentTarget.style.borderColor = '#BFDBFE'; }}
                       >
-                        🏥 {dept.name}
+                        {dept.name}
                       </button>
                     ))}
                   </div>
@@ -326,7 +335,6 @@ const AIAssistant = ({ onAutoFillLogin }) => {
                 </span>
               </div>
             ))}
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Quick Questions Carousel */}

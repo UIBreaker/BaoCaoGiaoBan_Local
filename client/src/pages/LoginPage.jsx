@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect, useRef } from 'react';
+import React, { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
@@ -34,6 +34,29 @@ import HospitalPortalIntro from '../components/auth/HospitalPortalIntro';
 import MedicalAuthBackground from '../components/common/MedicalAuthBackground';
 import VersionChangelogModal from '../components/common/VersionChangelogModal';
 import changelogService, { DEFAULT_V2_CHANGELOG } from '../services/changelogService';
+
+const savedUsernameKey = 'saved_hospital_username';
+
+function readRememberedUsername() {
+  try { return localStorage.getItem(savedUsernameKey) || ''; } catch { return ''; }
+}
+
+function setRememberedUsername(username) {
+  try {
+    if (username) localStorage.setItem(savedUsernameKey, username);
+    else localStorage.removeItem(savedUsernameKey);
+  } catch {}
+}
+
+const canManagePasswords = () => window.isSecureContext && Boolean(window.PasswordCredential);
+
+function saveToBrowser(username, password) {
+  if (!canManagePasswords() || !navigator.credentials?.store) return;
+  try {
+    const saved = new window.PasswordCredential({ id: username, password });
+    void navigator.credentials.store(saved).catch(() => {});
+  } catch {}
+}
 
 // Web Audio API Sound Synthesizers for Login State Feedback
 const playLoginSuccessSound = () => {
@@ -100,11 +123,12 @@ const playLoginErrorSound = () => {
 };
 
 const LoginPage = () => {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [rememberedUsername] = useState(readRememberedUsername);
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(() => Boolean(localStorage.getItem('saved_hospital_username')));
+  const [rememberMe, setRememberMe] = useState(Boolean(rememberedUsername));
+  const [passwordHint, setPasswordHint] = useState('');
   const credentialRequest = useRef(null);
+  const usernameInput = useRef(null);
   const passwordInput = useRef(null);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -112,7 +136,7 @@ const LoginPage = () => {
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [successUser, setSuccessUser] = useState(null);
   const [isShaking, setIsShaking] = useState(false);
-  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotUsername, setForgotUsername] = useState(null);
   const [showVersionModal, setShowVersionModal] = useState(false);
   const [mustChangePasswordData, setMustChangePasswordData] = useState({ isOpen: false, username: '', fullName: '' });
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
@@ -141,12 +165,29 @@ const LoginPage = () => {
   const { login, user, isAdmin } = useContext(AuthContext);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const savedUser = localStorage.getItem('saved_hospital_username');
-    if (savedUser) {
-      setUsername(savedUser);
-    }
+  const fillSavedPassword = useCallback(async (username, mediation) => {
+    credentialRequest.current?.abort();
+    if (!canManagePasswords() || !navigator.credentials?.get) return false;
+    const request = new AbortController();
+    credentialRequest.current = request;
+    const matchesUsername = candidate => candidate?.trim().toLowerCase() === username.toLowerCase();
+    try {
+      const saved = await navigator.credentials.get({ password: true, mediation, signal: request.signal });
+      if (!request.signal.aborted && matchesUsername(usernameInput.current?.value) &&
+          saved?.type === 'password' && saved.password && matchesUsername(saved.id)) {
+        if (passwordInput.current && !passwordInput.current.value) passwordInput.current.value = saved.password;
+        return true;
+      }
+    } catch {}
+    return request.signal.aborted ? null : false;
   }, []);
+
+  useEffect(() => {
+    if (!showIntro && !user && rememberMe && rememberedUsername &&
+        usernameInput.current?.value === rememberedUsername && !passwordInput.current?.value) {
+      void fillSavedPassword(rememberedUsername, 'silent');
+    }
+  }, [fillSavedPassword, rememberMe, rememberedUsername, showIntro, user]);
 
   // Only auto-redirect if already logged in on initial landing and NOT currently showing login success animation
   useEffect(() => {
@@ -218,21 +259,9 @@ const LoginPage = () => {
         return;
       }
 
-      if (rememberMe) {
-        localStorage.setItem('saved_hospital_username', enteredUser);
-      } else {
-        localStorage.removeItem('saved_hospital_username');
-      }
-
-      if (rememberMe && loggedInUser?.role === 'department' &&
-          window.isSecureContext && window.PasswordCredential && navigator.credentials?.store) {
-        try {
-          const saved = new PasswordCredential({
-            id: loggedInUser.username, password: enteredPassword,
-          });
-          void navigator.credentials.store(saved).catch(() => {});
-        } catch {}
-      }
+      const loginName = loggedInUser?.username || enteredUser;
+      setRememberedUsername(rememberMe ? loginName : '');
+      if (rememberMe) saveToBrowser(loginName, enteredPassword);
 
       // Success State Activation
       setIsSuccess(true);
@@ -255,6 +284,9 @@ const LoginPage = () => {
       if (typeof rawMsg === 'string' && rawMsg.trim()) {
         displayMsg = rawMsg;
       }
+      if (err.response?.status === 401) {
+        setPasswordHint('Nếu khoa đã đổi mật khẩu, hãy nhập mật khẩu hiện tại. Nếu không nhớ, chọn Quên mật khẩu.');
+      }
       triggerErrorFeedback(displayMsg);
     } finally {
       setIsSubmitting(false);
@@ -263,19 +295,25 @@ const LoginPage = () => {
 
   const handleAutoFillLogin = async (autoUser) => {
     credentialRequest.current?.abort();
-    const request = new AbortController();
-    credentialRequest.current = request;
-    setUsername(autoUser);
-    setPassword('');
+    if (!usernameInput.current || !passwordInput.current) return;
+    if (usernameInput.current.value.trim().toLowerCase() !== autoUser.toLowerCase()) {
+      passwordInput.current.value = '';
+    }
+    usernameInput.current.value = autoUser;
+    setShowPassword(false);
     setError('');
-    passwordInput.current?.focus();
-    if (!window.isSecureContext || !window.PasswordCredential || !navigator.credentials?.get) return;
-    try {
-      const saved = await navigator.credentials.get({ password: true, mediation: 'optional', signal: request.signal });
-      if (!request.signal.aborted && saved?.type === 'password' && saved.id.toLowerCase() === autoUser.toLowerCase()) {
-        setPassword(saved.password);
-      }
-    } catch {}
+    setPasswordHint('');
+    passwordInput.current.focus();
+    const filled = Boolean(passwordInput.current.value) || await fillSavedPassword(autoUser, 'optional');
+    if (filled === null || usernameInput.current?.value !== autoUser || !passwordInput.current) return;
+    setPasswordHint(filled
+      ? 'Đã điền thông tin. Kiểm tra rồi bấm Đăng nhập hệ thống.'
+      : 'Đã điền tên đăng nhập. Hãy chọn mật khẩu đã lưu trong trình duyệt, nhập mật khẩu hiện tại hoặc bấm Quên mật khẩu.');
+  };
+
+  const openForgotPassword = (username = usernameInput.current?.value || '') => {
+    credentialRequest.current?.abort();
+    setForgotUsername(username.trim());
   };
 
   return (
@@ -872,7 +910,7 @@ const LoginPage = () => {
                   fontWeight: '700',
                   margin: '0 0 0.45rem 0'
                 }}>
-                  Chào mừng: <strong style={{ color: '#0284C7' }}>{successUser?.full_name || successUser?.fullName || successUser?.username || username}</strong>
+                  Chào mừng: <strong style={{ color: '#0284C7' }}>{successUser?.full_name || successUser?.fullName || successUser?.username}</strong>
                 </p>
 
                 <div style={{
@@ -994,11 +1032,11 @@ const LoginPage = () => {
                 )}
 
                 {/* Login Form */}
-                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <form method="post" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   
                   {/* Field 1: Username */}
                   <div>
-                    <label style={{
+                    <label htmlFor="login-username" style={{
                       fontSize: '0.78rem',
                       fontWeight: '800',
                       color: '#334155',
@@ -1021,13 +1059,17 @@ const LoginPage = () => {
                       <input
                         className="login-input-field"
                         type="text"
+                        id="login-username"
                         name="username"
                         autoComplete="username"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         placeholder="VD: Khnv hoặc noi.bvbl..."
-                        value={username}
-                        onChange={(e) => {
+                        defaultValue={rememberedUsername}
+                        ref={usernameInput}
+                        onChange={() => {
                           credentialRequest.current?.abort();
-                          setUsername(e.target.value);
+                          setPasswordHint('');
                           if (error) setError('');
                         }}
                         style={{
@@ -1049,7 +1091,7 @@ const LoginPage = () => {
 
                   {/* Field 2: Password */}
                   <div>
-                    <label style={{
+                    <label htmlFor="current-password" style={{
                       fontSize: '0.78rem',
                       fontWeight: '800',
                       color: '#334155',
@@ -1072,14 +1114,15 @@ const LoginPage = () => {
                       <input
                         className="login-input-field"
                         type={showPassword ? 'text' : 'password'}
+                        id="current-password"
                         name="password"
                         autoComplete="current-password"
                         ref={passwordInput}
                         placeholder="••••••••"
-                        value={password}
-                        onChange={(e) => {
+                        aria-describedby={passwordHint ? 'login-password-hint' : undefined}
+                        onChange={() => {
                           credentialRequest.current?.abort();
-                          setPassword(e.target.value);
+                          setPasswordHint('');
                           if (error) setError('');
                         }}
                         style={{
@@ -1118,6 +1161,7 @@ const LoginPage = () => {
                         {showPassword ? <FaEyeSlash /> : <FaEye />}
                       </button>
                     </div>
+                    {passwordHint && <p id="login-password-hint" role="status" style={{ margin: '0.4rem 0 0', color: '#475569', fontSize: '0.78rem' }}>{passwordHint}</p>}
                   </div>
 
                   {/* Options Row: Remember Me & Forgot Password */}
@@ -1139,7 +1183,13 @@ const LoginPage = () => {
                       <input
                         type="checkbox"
                         checked={rememberMe}
-                        onChange={(e) => setRememberMe(e.target.checked)}
+                        onChange={(e) => {
+                          setRememberMe(e.target.checked);
+                          if (!e.target.checked) {
+                            credentialRequest.current?.abort();
+                            setRememberedUsername('');
+                          }
+                        }}
                         style={{
                           width: '15px',
                           height: '15px',
@@ -1152,7 +1202,7 @@ const LoginPage = () => {
 
                     <button
                       type="button"
-                      onClick={() => setShowForgotModal(true)}
+                      onClick={() => openForgotPassword()}
                       style={{
                         background: 'none',
                         border: 'none',
@@ -1503,7 +1553,7 @@ const LoginPage = () => {
       </footer>
 
       {/* Floating AI Assistant */}
-      <AIAssistant onAutoFillLogin={handleAutoFillLogin} />
+      <AIAssistant onAutoFillLogin={handleAutoFillLogin} onForgotPassword={openForgotPassword} />
 
       {/* Version 2.0.0 Changelog Details Modal */}
       <VersionChangelogModal
@@ -1512,10 +1562,9 @@ const LoginPage = () => {
       />
 
       {/* New Admin-Assisted Forgot Password Modal */}
-      <ForgotPasswordModal
-        isOpen={showForgotModal}
-        onClose={() => setShowForgotModal(false)}
-      />
+      {forgotUsername !== null && (
+        <ForgotPasswordModal isOpen initialUsername={forgotUsername} onClose={() => setForgotUsername(null)} />
+      )}
 
       {/* Mandatory Password Change Modal */}
       <ChangePasswordModal
@@ -1523,10 +1572,13 @@ const LoginPage = () => {
         username={mustChangePasswordData.username}
         fullName={mustChangePasswordData.fullName}
         isMandatory={true}
-        onSuccess={(data) => {
+        onSuccess={(data, newPassword) => {
           setMustChangePasswordData({ isOpen: false, username: '', fullName: '' });
           if (data?.token) {
             localStorage.setItem('token', data.token);
+            const loginName = data.user?.username || mustChangePasswordData.username;
+            setRememberedUsername(rememberMe ? loginName : '');
+            if (rememberMe && newPassword) saveToBrowser(loginName, newPassword);
           }
           alert('Đổi mật khẩu thành công! Đang chuyển hướng vào hệ thống...');
           window.location.reload();

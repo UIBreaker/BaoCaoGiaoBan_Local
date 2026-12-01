@@ -2,170 +2,83 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 
+async function findLogin(username, allowAdminAlias = false) {
+  const [[core]] = await pool.execute('SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND deleted_at IS NULL', [username]);
+  if (core) return { account: core, source: 'core' };
+
+  if (allowAdminAlias && ['admin', 'khnv'].includes(username.toLowerCase())) {
+    const [[admin]] = await pool.execute("SELECT * FROM users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL ORDER BY id LIMIT 1");
+    if (admin) return { account: admin, source: 'core' };
+  }
+
+  const [[staff]] = await pool.execute('SELECT * FROM system_users WHERE LOWER(username) = LOWER(?) AND deleted_at IS NULL', [username]);
+  return staff ? { account: staff, source: 'system' } : null;
+}
+
+const accountData = (user, source) => ({
+  id: user.id,
+  username: user.username,
+  full_name: user.full_name || user.department_name,
+  departmentCode: user.department_code,
+  departmentName: user.department_name,
+  role: user.role,
+  avatar_url: user.avatar_url || '',
+  phone: user.phone || '',
+  email: user.email || '',
+  certificate: user.certificate || '',
+  position: user.position || '',
+  signature_url: user.signature_url || '',
+  bio: user.bio || '',
+  source
+});
+
+function sessionData(user, source) {
+  return {
+    token: jwt.sign({
+      userId: user.id,
+      username: user.username,
+      departmentCode: user.department_code,
+      role: user.role,
+      source,
+      authVersion: user.auth_version
+    }, process.env.JWT_SECRET, { expiresIn: '30d' }),
+    user: accountData(user, source)
+  };
+}
+
+const inactiveMessages = {
+  pending: 'Tài khoản đang chờ quản trị viên phê duyệt.',
+  rejected: 'Tài khoản đã bị từ chối phê duyệt.',
+  suspended: 'Tài khoản đang bị khóa. Vui lòng liên hệ quản trị viên.'
+};
+
 const login = async (req, res, next) => {
   try {
     const { username, password } = req.body;
-    
-    if (!username || !password) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập tên đăng nhập và mật khẩu' });
+    if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập tên đăng nhập và mật khẩu.' });
     }
 
-    const cleanUsername = String(username).trim();
-    const isKhnvAdminAttempt = ['khnv', 'admin'].includes(cleanUsername.toLowerCase());
-
-    // 1. Search in Core 13 Users table first
-    let [users] = await pool.execute(
-      'SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR username = ?',
-      [cleanUsername, cleanUsername]
-    );
-
-    // If attempting admin/khnv and not found with exact name, find admin role
-    if (users.length === 0 && isKhnvAdminAttempt) {
-      [users] = await pool.execute("SELECT * FROM users WHERE role = 'admin' OR username IN ('admin', 'khnv', 'Khnv')");
+    const login = await findLogin(username.trim(), true);
+    if (!login || !(await bcrypt.compare(password, login.account.password_hash))) {
+      return res.status(401).json({ success: false, error: 'Tên đăng nhập hoặc mật khẩu không chính xác.' });
     }
 
-    // If found in Core Users table
-    if (users.length > 0) {
-      const user = users[0];
-      const isMatch = await bcrypt.compare(password, user.password_hash);
-
-      if (!isMatch) {
-        return res.status(401).json({ success: false, error: 'Tên đăng nhập hoặc mật khẩu không chính xác' });
-      }
-
-      const userRole = (user.role || (['admin', 'khnv'].includes(String(user.username || '').toLowerCase()) || String(user.department_code || '').toLowerCase() === 'admin' ? 'admin' : 'department')).toLowerCase();
-
-      const token = jwt.sign(
-        { 
-          userId: user.id, 
-          username: user.username,
-          departmentCode: user.department_code, 
-          role: userRole,
-          source: 'core'
-        },
-        process.env.JWT_SECRET,
-        { expiresIn: '30d' }
-      );
-
+    const { account, source } = login;
+    if (account.status !== 'active') {
+      return res.status(403).json({ success: false, error: inactiveMessages[account.status] });
+    }
+    if (Number(account.must_change_password) === 1) {
       return res.json({
         success: true,
-        data: {
-          token,
-          user: {
-            id: user.id,
-            username: user.username,
-            full_name: user.full_name || user.department_name,
-            departmentCode: user.department_code,
-            departmentName: user.department_name,
-            role: userRole,
-            avatar_url: user.avatar_url || '',
-            phone: user.phone || '',
-            email: user.email || '',
-            certificate: user.certificate || '',
-            position: user.position || '',
-            signature_url: user.signature_url || '',
-            bio: user.bio || '',
-            source: 'core'
-          }
-        }
+        mustChangePassword: true,
+        data: accountData(account, source)
       });
     }
-
-    // 2. Search in Extended system_users table
-    const [sysUsers] = await pool.execute(
-      'SELECT * FROM system_users WHERE LOWER(username) = ?',
-      [cleanUsername.toLowerCase()]
-    );
-
-    if (sysUsers.length > 0) {
-      const sysUser = sysUsers[0];
-
-      // Check account lifecycle status
-      if (sysUser.status === 'pending') {
-        return res.status(403).json({
-          success: false,
-          error: 'Tài khoản của bạn đang chờ Quản trị viên (Admin) phê duyệt. Vui lòng liên hệ Admin.'
-        });
-      }
-
-      if (sysUser.status === 'rejected') {
-        return res.status(403).json({
-          success: false,
-          error: 'Tài khoản của bạn đã bị từ chối phê duyệt. Vui lòng liên hệ Ban Quản Trị.'
-        });
-      }
-
-      if (sysUser.status === 'suspended') {
-        return res.status(403).json({
-          success: false,
-          error: 'Tài khoản của bạn hiện đang bị tạm khóa. Vui lòng liên hệ Ban Quản Trị để được hỗ trợ.'
-        });
-      }
-
-      const isMatch = await bcrypt.compare(password, sysUser.password_hash);
-      if (!isMatch) {
-        return res.status(401).json({ success: false, error: 'Tên đăng nhập hoặc mật khẩu không chính xác' });
-      }
-
-      // Check mandatory password change (when using Admin temporary password)
-      if (Number(sysUser.must_change_password) === 1) {
-        return res.json({
-          success: true,
-          mustChangePassword: true,
-          message: 'Bạn đang đăng nhập bằng mật khẩu tạm thời. Vui lòng đổi mật khẩu mới để kích hoạt tài khoản.',
-          data: {
-            username: sysUser.username,
-            full_name: sysUser.full_name,
-            departmentCode: sysUser.department_code,
-            departmentName: sysUser.department_name,
-            mustChangePassword: true
-          }
-        });
-      }
-
-      // Update last login
-      try {
-        await pool.execute('UPDATE system_users SET last_login_at = NOW() WHERE id = ?', [sysUser.id]);
-      } catch (e) {}
-
-      const userRole = (sysUser.role || 'staff').toLowerCase();
-      const token = jwt.sign(
-        { 
-          userId: sysUser.id, 
-          username: sysUser.username,
-          departmentCode: sysUser.department_code, 
-          role: userRole,
-          source: 'system'
-        },
-        process.env.JWT_SECRET,
-        { expiresIn: '30d' }
-      );
-
-      return res.json({
-        success: true,
-        data: {
-          token,
-          user: {
-            id: sysUser.id,
-            username: sysUser.username,
-            full_name: sysUser.full_name,
-            departmentCode: sysUser.department_code,
-            departmentName: sysUser.department_name,
-            role: userRole,
-            avatar_url: sysUser.avatar_url || '',
-            phone: sysUser.phone || '',
-            email: sysUser.email || '',
-            certificate: sysUser.certificate || '',
-            position: sysUser.position || '',
-            signature_url: sysUser.signature_url || '',
-            bio: sysUser.bio || '',
-            source: 'system'
-          }
-        }
-      });
+    if (source === 'system') {
+      await pool.execute('UPDATE system_users SET last_login_at = NOW() WHERE id = ? AND auth_version = ?', [account.id, account.auth_version]);
     }
-
-    return res.status(401).json({ success: false, error: 'Tên đăng nhập hoặc mật khẩu không chính xác' });
+    return res.json({ success: true, data: sessionData(account, source) });
   } catch (error) {
     next(error);
   }
@@ -173,39 +86,17 @@ const login = async (req, res, next) => {
 
 const getMe = async (req, res, next) => {
   try {
-    const { userId, source, username } = req.user;
-
-    if (source === 'system') {
-      const [sysUsers] = await pool.execute(
-        'SELECT id, username, full_name, department_code, department_name, role, avatar_url, phone, email, certificate, position, signature_url, bio, status FROM system_users WHERE id = ?',
-        [userId]
-      );
-      if (sysUsers.length > 0) {
-        return res.json({ success: true, data: sysUsers[0] });
-      }
-    }
-
-    const [users] = await pool.execute(
-      'SELECT id, username, full_name, department_code, department_name, role, avatar_url, phone, email, certificate, position, signature_url, bio FROM users WHERE id = ? OR username = ?',
-      [userId, username]
+    const { userId, source } = req.user;
+    const table = source === 'system' ? 'system_users' : 'users';
+    const [[user]] = await pool.query(
+      'SELECT id, username, full_name, department_code, department_name, role, avatar_url, phone, email, certificate, position, signature_url, bio, status FROM ?? WHERE id = ? AND deleted_at IS NULL',
+      [table, userId]
     );
-
-    if (users.length === 0) {
-      // Fallback check system_users
-      const [sysFallback] = await pool.execute(
-        'SELECT id, username, full_name, department_code, department_name, role, avatar_url, phone, email, certificate, position, signature_url, bio, status FROM system_users WHERE id = ? OR username = ?',
-        [userId, username]
-      );
-      if (sysFallback.length > 0) {
-        return res.json({ success: true, data: sysFallback[0] });
-      }
-      return res.status(404).json({ success: false, error: 'Không tìm thấy người dùng' });
-    }
-
-    res.json({ success: true, data: users[0] });
+    if (!user) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
+    res.set('Cache-Control', 'no-store').json({ success: true, data: { ...user, source } });
   } catch (error) {
     next(error);
   }
 };
 
-module.exports = { login, getMe };
+module.exports = { login, getMe, findLogin, sessionData };

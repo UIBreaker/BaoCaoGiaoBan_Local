@@ -1,9 +1,18 @@
-import React, { createContext, useState, useEffect } from 'react';
+import React, { createContext, useState, useEffect, useRef } from 'react';
 import authService from '../services/authService';
 
 export const AuthContext = createContext(null);
 
+function sendPresence(tab, token, leaving = false) {
+  return fetch('/api/auth/presence/' + tab, {
+    method: leaving ? 'DELETE' : 'PUT',
+    headers: { Authorization: 'Bearer ' + token },
+    keepalive: leaving
+  });
+}
+
 export const AuthProvider = ({ children }) => {
+  const tabId = useRef(null);
   const [user, setUser] = useState(() => {
     try {
       const cached = localStorage.getItem('user_profile');
@@ -55,6 +64,56 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     initAuth();
   }, []);
+
+  const signedIn = Boolean(user);
+  useEffect(() => {
+    if (!signedIn) return;
+    tabId.current ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
+    let leaving = false;
+    let active = true;
+    const heartbeat = async () => {
+      const token = localStorage.getItem('token');
+      if (!token || leaving) return;
+      try {
+        const response = await sendPresence(tabId.current, token);
+        if (response.status === 401 && active && localStorage.getItem('token') === token) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user_profile');
+          setUser(null);
+        }
+      } catch {
+        // An unreachable device becomes offline when its most recent heartbeat expires.
+      }
+    };
+    const pageHide = () => {
+      leaving = true;
+      const token = localStorage.getItem('token');
+      if (token) sendPresence(tabId.current, token, true).catch(() => {});
+    };
+    const pageShow = () => { leaving = false; heartbeat(); };
+    const syncLogout = event => {
+      if (event.key === 'token' && !event.newValue) {
+        if (event.oldValue) sendPresence(tabId.current, event.oldValue, true).catch(() => {});
+        setUser(null);
+      }
+    };
+    heartbeat();
+    const timer = window.setInterval(heartbeat, 25000);
+    window.addEventListener('pagehide', pageHide);
+    window.addEventListener('pageshow', pageShow);
+    window.addEventListener('online', heartbeat);
+    window.addEventListener('storage', syncLogout);
+    document.addEventListener('visibilitychange', heartbeat);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', pageHide);
+      window.removeEventListener('pageshow', pageShow);
+      window.removeEventListener('online', heartbeat);
+      window.removeEventListener('storage', syncLogout);
+      document.removeEventListener('visibilitychange', heartbeat);
+    };
+  }, [signedIn]);
 
   const login = async (username, password) => {
     const response = await authService.login(username, password);
@@ -115,6 +174,8 @@ export const AuthProvider = ({ children }) => {
     if (user?.username) {
       sessionStorage.setItem('just_logged_out_username', user.username);
     }
+    const token = localStorage.getItem('token');
+    if (token && tabId.current) sendPresence(tabId.current, token, true).catch(() => {});
     localStorage.removeItem('token');
     localStorage.removeItem('user_profile');
     setUser(null);

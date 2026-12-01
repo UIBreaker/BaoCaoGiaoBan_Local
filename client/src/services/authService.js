@@ -6,7 +6,7 @@ const authService = {
     return response.data;
   },
   getMe: async () => {
-    const response = await api.get('/auth/me');
+    const response = await api.get('/auth/me', { useCache: false });
     return response.data;
   },
   register: async (data) => {

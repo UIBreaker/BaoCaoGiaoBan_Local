@@ -681,7 +681,7 @@ const exportReports = async (req, res, next) => {
 const getAllAccounts = async (req, res, next) => {
   try {
     const [users] = await pool.execute(
-      'SELECT id, username, full_name, department_code, department_name, role, created_at, reset_requested, reset_requested_at FROM users'
+      'SELECT id, username, full_name, department_code, department_name, role, created_at, reset_requested, reset_requested_at, status FROM users WHERE deleted_at IS NULL'
     );
 
     users.sort((a, b) => {
@@ -707,16 +707,17 @@ const updateAccountPassword = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'Mật khẩu mới không được để trống' });
     }
 
-    const [existing] = await pool.execute('SELECT * FROM users WHERE id = ?', [id]);
+    const [existing] = await pool.execute('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
     if (existing.length === 0) {
       return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản người dùng' });
     }
 
     const password_hash = await bcrypt.hash(String(newPassword).trim(), 10);
-    await pool.execute(
-      'UPDATE users SET password_hash = ?, reset_requested = 0, reset_requested_at = NULL WHERE id = ?',
-      [password_hash, id]
+    const [updated] = await pool.execute(
+      'UPDATE users SET password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND deleted_at IS NULL',
+      [password_hash, id, existing[0].auth_version]
     );
+    if (!updated.affectedRows) return res.status(409).json({ success: false, error: 'Tài khoản vừa thay đổi. Vui lòng thử lại.' });
 
     res.json({
       success: true,
@@ -732,7 +733,7 @@ const updateAccountDetails = async (req, res, next) => {
     const { id } = req.params;
     const { username, department_name, department_code, role, newPassword } = req.body;
 
-    const [existing] = await pool.execute('SELECT * FROM users WHERE id = ?', [id]);
+    const [existing] = await pool.execute('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
     if (existing.length === 0) {
       return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản' });
     }
@@ -747,11 +748,11 @@ const updateAccountDetails = async (req, res, next) => {
 
     if (newPassword && String(newPassword).trim() !== '') {
       const password_hash = await bcrypt.hash(String(newPassword).trim(), 10);
-      query += ', password_hash = ?, reset_requested = 0, reset_requested_at = NULL';
+      query += ', password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1';
       params.push(password_hash);
     }
 
-    query += ' WHERE id = ?';
+    query += ' WHERE id = ? AND deleted_at IS NULL';
     params.push(id);
 
     await pool.execute(query, params);

@@ -37,7 +37,7 @@ import {
   FaProcedures
 } from 'react-icons/fa';
 import profileService from '../services/profileService';
-import userManageService from '../services/systemUserService';
+import authService from '../services/authService';
 import { uploadSingleMedicalImage } from '../services/uploadService';
 import { compressImageFile } from '../utils/imageUtils';
 import MedicalLoader from '../components/common/MedicalLoader';
@@ -334,13 +334,14 @@ const ProfilePage = () => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const res = await userManageService.changePassword({
+      const res = await authService.changePassword({
         username: user?.username,
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword
       });
 
       if (res && res.success) {
+        if (res.data?.token) localStorage.setItem('token', res.data.token);
         setSuccessMsg('✓ Đổi mật khẩu thành công! Mật khẩu mới đã được áp dụng.');
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
         setTimeout(() => setSuccessMsg(''), 5000);

@@ -1,6 +1,8 @@
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+const { randomBytes } = require('node:crypto');
 const pool = require('../config/db');
+const { findLogin, sessionData } = require('./authController');
+const { accountKey, onlineAccounts } = require('../services/accountPresence');
 
 const DEPARTMENT_NAMES = {
   personal: 'Tài khoản cá nhân',
@@ -17,16 +19,6 @@ const DEPARTMENT_NAMES = {
   ctch: 'Khoa Chấn thương chỉnh hình',
   gmhs: 'Khoa Gây mê Hồi sức',
   admin: 'Phòng Kế Hoạch Nghiệp Vụ'
-};
-
-// Helper to generate complex random temporary password
-const generateRandomPassword = (length = 10) => {
-  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%&*';
-  let pass = '';
-  for (let i = 0; i < length; i++) {
-    pass += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return pass;
 };
 
 // Public Registration
@@ -108,150 +100,57 @@ const register = async (req, res, next) => {
 // Public Password Reset Request
 const requestPasswordReset = async (req, res, next) => {
   try {
-    const { username } = req.body;
-    const cleanUsername = typeof username === 'string' ? username.trim() : '';
-    if (!cleanUsername) {
-      return res.status(400).json({
-        success: false,
-        error: 'Vui lòng nhập tên đăng nhập cần cấp lại mật khẩu.'
-      });
-    }
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+    if (!username) return res.status(400).json({ success: false, error: 'Vui lòng nhập tên đăng nhập.' });
+    const target = await findLogin(username);
+    if (!target) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
 
-    // Match login precedence if a restored database has the same username in both tables.
-    for (const table of ['users', 'system_users']) {
-      const [[account]] = await pool.query('SELECT id FROM ?? WHERE LOWER(username) = LOWER(?) LIMIT 1', [table, cleanUsername]);
-      if (!account) continue;
-      const [result] = await pool.query(
-        'UPDATE ?? SET reset_requested = 1, reset_requested_at = COALESCE(reset_requested_at, CURRENT_TIMESTAMP) WHERE id = ?',
-        [table, account.id]
-      );
-      if (result.affectedRows > 0) {
-        return res.json({
-          success: true,
-          message: 'Đã gửi yêu cầu cấp lại mật khẩu đến quản trị viên phòng KHNV.'
-        });
-      }
-    }
-
-    return res.status(404).json({
-      success: false,
-      error: 'Không tìm thấy tài khoản với tên đăng nhập này trong hệ thống.'
-    });
+    const table = target.source === 'core' ? 'users' : 'system_users';
+    const [result] = await pool.query(
+      'UPDATE ?? SET reset_requested = 1, reset_requested_at = COALESCE(reset_requested_at, CURRENT_TIMESTAMP) WHERE id = ? AND deleted_at IS NULL',
+      [table, target.account.id]
+    );
+    if (!result.affectedRows) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
+    res.json({ success: true, message: 'Đã gửi yêu cầu cấp lại mật khẩu đến quản trị viên phòng KHNV.' });
   } catch (error) {
     next(error);
   }
 };
 
-// Change Password (Mandatory or Voluntary)
 const changePassword = async (req, res, next) => {
   try {
     const { username, currentPassword, newPassword } = req.body;
-    const targetUsername = username || req.user?.username;
-
-    if (!targetUsername || !currentPassword || !newPassword) {
-      return res.status(400).json({
-        success: false,
-        error: 'Vui lòng nhập đầy đủ: Tên đăng nhập, Mật khẩu hiện tại và Mật khẩu mới.'
-      });
+    if (typeof username !== 'string' || !username.trim() || typeof currentPassword !== 'string' || !currentPassword) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập tên đăng nhập và mật khẩu hiện tại.' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || Buffer.byteLength(newPassword) > 72) {
+      return res.status(400).json({ success: false, error: 'Mật khẩu mới phải có ít nhất 6 ký tự và tối đa 72 byte.' });
+    }
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ success: false, error: 'Mật khẩu mới không được trùng mật khẩu hiện tại.' });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        success: false,
-        error: 'Mật khẩu mới phải có ít nhất 6 ký tự.'
-      });
+    const target = await findLogin(username.trim());
+    if (!target || !(await bcrypt.compare(currentPassword, target.account.password_hash))) {
+      return res.status(401).json({ success: false, error: 'Tên đăng nhập hoặc mật khẩu hiện tại không chính xác.' });
     }
-
-    if (currentPassword === newPassword) {
-      return res.status(400).json({
-        success: false,
-        error: 'Mật khẩu mới không được trùng với mật khẩu hiện tại.'
-      });
+    const { account, source } = target;
+    if (account.status !== 'active') {
+      return res.status(403).json({ success: false, error: 'Tài khoản chưa được phép đổi mật khẩu.' });
     }
-
-    const cleanUsername = String(targetUsername).trim().toLowerCase();
-
-    // 1. Check system_users
-    const [sysUsers] = await pool.execute(
-      'SELECT * FROM system_users WHERE LOWER(username) = ?',
-      [cleanUsername]
+    const table = source === 'core' ? 'users' : 'system_users';
+    const [updated] = await pool.query(
+      "UPDATE ?? SET password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND status = 'active' AND deleted_at IS NULL",
+      [table, await bcrypt.hash(newPassword, 10), account.id, account.auth_version]
     );
-
-    if (sysUsers.length > 0) {
-      const user = sysUsers[0];
-      const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
-      if (!isMatch) {
-        return res.status(401).json({
-          success: false,
-          error: 'Mật khẩu hiện tại (hoặc mật khẩu tạm) không chính xác.'
-        });
-      }
-
-      const newHash = await bcrypt.hash(newPassword, 10);
-      await pool.execute(
-        'UPDATE system_users SET password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL WHERE id = ?',
-        [newHash, user.id]
-      );
-
-      const token = jwt.sign(
-        {
-          userId: user.id,
-          username: user.username,
-          departmentCode: user.department_code,
-          role: user.role
-        },
-        process.env.JWT_SECRET,
-        { expiresIn: '30d' }
-      );
-
-      return res.json({
-        success: true,
-        message: 'Đổi mật khẩu thành công! Bạn có thể sử dụng mật khẩu mới để đăng nhập.',
-        data: {
-          token,
-          user: {
-            id: user.id,
-            username: user.username,
-            full_name: user.full_name,
-            departmentCode: user.department_code,
-            departmentName: user.department_name,
-            role: user.role
-          }
-        }
-      });
+    if (!updated.affectedRows) {
+      return res.status(409).json({ success: false, error: 'Tài khoản vừa thay đổi. Vui lòng thử lại.' });
     }
 
-    // 2. Check core users
-    const [coreUsers] = await pool.execute(
-      'SELECT * FROM users WHERE LOWER(username) = ?',
-      [cleanUsername]
-    );
-
-    if (coreUsers.length > 0) {
-      const user = coreUsers[0];
-      const isMatch = await bcrypt.compare(currentPassword, user.password_hash);
-      if (!isMatch) {
-        return res.status(401).json({
-          success: false,
-          error: 'Mật khẩu hiện tại không chính xác.'
-        });
-      }
-
-      const newHash = await bcrypt.hash(newPassword, 10);
-      await pool.execute(
-        'UPDATE users SET password_hash = ?, reset_requested = 0, reset_requested_at = NULL WHERE id = ?',
-        [newHash, user.id]
-      );
-
-      return res.json({
-        success: true,
-        message: 'Đổi mật khẩu thành công!'
-      });
-    }
-
-    return res.status(404).json({
-      success: false,
-      error: 'Không tìm thấy tài khoản trong hệ thống.'
+    res.set('Cache-Control', 'no-store').json({
+      success: true,
+      message: 'Đổi mật khẩu thành công!',
+      data: sessionData({ ...account, auth_version: account.auth_version + 1 }, source)
     });
   } catch (error) {
     next(error);
@@ -261,7 +160,7 @@ const changePassword = async (req, res, next) => {
 const getAccountRequestCount = async (req, res, next) => {
   try {
     const [[{ count }]] = await pool.query(
-      "SELECT (SELECT COUNT(*) FROM users WHERE reset_requested = 1) + (SELECT COUNT(*) FROM system_users WHERE status = 'pending' OR reset_requested = 1) AS count"
+      "SELECT (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND reset_requested = 1) + (SELECT COUNT(*) FROM system_users WHERE deleted_at IS NULL AND (status = 'pending' OR reset_requested = 1)) AS count"
     );
     res.set('Cache-Control', 'no-store').json({ success: true, data: { count: Number(count) } });
   } catch (error) {
@@ -269,120 +168,131 @@ const getAccountRequestCount = async (req, res, next) => {
   }
 };
 
-// Admin: Get all system users
+const getAccountDirectory = async (req, res, next) => {
+  try {
+    const fields = 'id, username, full_name, role, department_code, department_name, status, reset_requested, created_at, auth_version';
+    const [[core], [staff]] = await Promise.all([
+      pool.query(`SELECT ${fields}, 'core' AS source FROM users WHERE deleted_at IS NULL`),
+      pool.query(`SELECT ${fields}, 'system' AS source FROM system_users WHERE deleted_at IS NULL`)
+    ]);
+    const rows = [...core, ...staff].sort((a, b) => (
+      (b.created_at || '').localeCompare(a.created_at || '') || b.id - a.id
+    ));
+    const online = onlineAccounts();
+    const data = rows.map(({ auth_version, ...row }) => ({
+      ...row,
+      online: row.status === 'active' && online.has(accountKey(row.source, row.id, auth_version)),
+      current: row.id === req.user.userId && row.source === req.user.source
+    }));
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getAllSystemUsers = async (req, res, next) => {
   try {
-    const [users] = await pool.execute(
+    const [data] = await pool.execute(
       `SELECT id, username, full_name, role, department_code, department_name, status, must_change_password, reset_requested, reset_requested_at, last_login_at, created_at, updated_at
-       FROM system_users
+       FROM system_users WHERE deleted_at IS NULL
        ORDER BY reset_requested DESC, (status = 'pending') DESC, created_at DESC`
     );
-
-    res.json({
-      success: true,
-      data: users
-    });
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
     next(error);
   }
 };
 
-// Admin: Approve user
-const approveUser = async (req, res, next) => {
+const updateApproval = status => async (req, res, next) => {
   try {
-    const { id } = req.params;
-    await pool.execute(
-      `UPDATE system_users SET status = 'active' WHERE id = ?`,
-      [id]
+    const [result] = await pool.execute(
+      "UPDATE system_users SET status = ? WHERE id = ? AND status = 'pending' AND deleted_at IS NULL",
+      [status, req.params.id]
     );
-    res.json({
-      success: true,
-      message: 'Đã phê duyệt tài khoản thành công! Nhân viên hiện có thể đăng nhập.'
-    });
+    if (!result.affectedRows) return res.status(409).json({ success: false, error: 'Tài khoản không còn chờ duyệt.' });
+    res.json({ success: true, message: status === 'active' ? 'Đã duyệt tài khoản.' : 'Đã từ chối đăng ký.' });
   } catch (error) {
     next(error);
   }
 };
 
-// Admin: Reject user
-const rejectUser = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    await pool.execute(
-      `UPDATE system_users SET status = 'rejected' WHERE id = ?`,
-      [id]
-    );
-    res.json({
-      success: true,
-      message: 'Đã từ chối phê duyệt tài khoản.'
-    });
-  } catch (error) {
-    next(error);
+const changeAccess = (source, remove = false) => async (req, res, next) => {
+  const id = Number(req.params.id);
+  const { status } = req.body || {};
+  if (!Number.isSafeInteger(id) || id < 1 || (!remove && !['active', 'suspended'].includes(status))) {
+    return res.status(400).json({ success: false, error: 'Yêu cầu thay đổi trạng thái không hợp lệ.' });
   }
-};
-
-// Admin: Toggle suspend / activate status
-const toggleUserStatus = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
-    await pool.execute(
-      `UPDATE system_users SET status = ? WHERE id = ?`,
-      [status, id]
-    );
-    res.json({
-      success: true,
-      message: `Đã cập nhật trạng thái tài khoản thành "${status}".`
-    });
-  } catch (error) {
-    next(error);
+  if (source === req.user.source && id === req.user.userId) {
+    return res.status(409).json({ success: false, error: 'Không thể khóa hoặc xóa tài khoản bạn đang sử dụng.' });
   }
-};
 
-// Admin: Reset password with complex random temporary password
-const adminResetPassword = async (req, res, next) => {
+  const table = source === 'core' ? 'users' : 'system_users';
+  const connection = await pool.getConnection().catch(next);
+  if (!connection) return;
   try {
-    const { id } = req.params;
-    const [users] = await pool.execute('SELECT * FROM system_users WHERE id = ?', [id]);
-
-    if (users.length === 0) {
+    await connection.beginTransaction();
+    // Lock administrator rows in the same order so simultaneous actions leave an active administrator.
+    const [coreAdmins] = await connection.query("SELECT id FROM users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
+    const [systemAdmins] = await connection.query("SELECT id FROM system_users WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL FOR UPDATE");
+    const [[account]] = await connection.query('SELECT role, status FROM ?? WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [table, id]);
+    if (!account) {
+      await connection.rollback();
       return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
     }
+    if ((remove || status === 'suspended') && account.role === 'admin' && account.status === 'active' && coreAdmins.length + systemAdmins.length < 2) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, error: 'Hệ thống cần ít nhất một tài khoản quản trị đang hoạt động.' });
+    }
+    if (!remove && status === 'active' && account.status !== 'suspended') {
+      await connection.rollback();
+      return res.status(409).json({ success: false, error: 'Chỉ tài khoản đang khóa mới có thể mở khóa.' });
+    }
 
-    const user = users[0];
-    const tempPassword = generateRandomPassword(10);
-    const passwordHash = await bcrypt.hash(tempPassword, 10);
+    if (remove) {
+      await connection.query(
+        "UPDATE ?? SET deleted_at = CURRENT_TIMESTAMP, password_hash = '', must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ?",
+        [table, id]
+      );
+    } else if (source === 'system' && status === 'suspended') {
+      await connection.query("UPDATE system_users SET status_before_lock = status, status = 'suspended', auth_version = auth_version + 1 WHERE id = ? AND status <> 'suspended'", [id]);
+    } else if (source === 'system') {
+      await connection.query("UPDATE system_users SET status = COALESCE(status_before_lock, 'active'), status_before_lock = NULL, auth_version = auth_version + 1 WHERE id = ?", [id]);
+    } else {
+      await connection.query('UPDATE users SET status = ?, auth_version = auth_version + 1 WHERE id = ? AND status <> ?', [status, id, status]);
+    }
 
-    await pool.execute(
-      `UPDATE system_users
-       SET password_hash = ?, must_change_password = 1, reset_requested = 0, reset_requested_at = NULL
-       WHERE id = ?`,
-      [passwordHash, id]
-    );
-
-    res.json({
-      success: true,
-      message: 'Đã cấp lại mật khẩu tạm thời thành công!',
-      data: {
-        id: user.id,
-        username: user.username,
-        full_name: user.full_name,
-        temporaryPassword: tempPassword
-      }
-    });
+    await connection.commit();
+    const message = remove ? 'Đã xóa tài khoản.' : status === 'active' ? 'Đã mở khóa tài khoản.' : 'Đã khóa tài khoản.';
+    res.json({ success: true, message });
   } catch (error) {
+    await connection.rollback();
     next(error);
+  } finally {
+    connection.release();
   }
 };
 
-// Admin: Delete system user
-const deleteSystemUser = async (req, res, next) => {
+const resetAccount = source => async (req, res, next) => {
   try {
     const { id } = req.params;
-    await pool.execute('DELETE FROM system_users WHERE id = ?', [id]);
-    res.json({
+    if (source === req.user.source && Number(id) === req.user.userId) {
+      return res.status(409).json({ success: false, error: 'Hãy dùng chức năng đổi mật khẩu cho tài khoản của bạn.' });
+    }
+    const table = source === 'core' ? 'users' : 'system_users';
+    const [[user]] = await pool.query('SELECT username, full_name, auth_version FROM ?? WHERE id = ? AND deleted_at IS NULL', [table, id]);
+    if (!user) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
+    const temporaryPassword = randomBytes(15).toString('base64url');
+    const [updated] = await pool.query(
+      'UPDATE ?? SET password_hash = ?, must_change_password = 1, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND deleted_at IS NULL',
+      [table, await bcrypt.hash(temporaryPassword, 10), id, user.auth_version]
+    );
+    if (!updated.affectedRows) {
+      return res.status(409).json({ success: false, error: 'Tài khoản vừa thay đổi. Vui lòng thử lại.' });
+    }
+    res.set('Cache-Control', 'no-store').json({
       success: true,
-      message: 'Đã xóa tài khoản thành công.'
+      message: 'Đã cấp mật khẩu tạm thời.',
+      data: { id: Number(id), username: user.username, full_name: user.full_name, temporaryPassword }
     });
   } catch (error) {
     next(error);
@@ -394,10 +304,14 @@ module.exports = {
   requestPasswordReset,
   changePassword,
   getAccountRequestCount,
+  getAccountDirectory,
   getAllSystemUsers,
-  approveUser,
-  rejectUser,
-  toggleUserStatus,
-  adminResetPassword,
-  deleteSystemUser
+  approveUser: updateApproval('active'),
+  rejectUser: updateApproval('rejected'),
+  toggleUserStatus: changeAccess('system'),
+  toggleCoreStatus: changeAccess('core'),
+  adminResetPassword: resetAccount('system'),
+  resetCorePassword: resetAccount('core'),
+  deleteSystemUser: changeAccess('system', true),
+  deleteCoreUser: changeAccess('core', true)
 };

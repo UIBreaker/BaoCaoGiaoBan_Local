@@ -18,12 +18,16 @@ const {
 } = require('../controllers/adminController');
 const {
   getAccountRequestCount,
+  getAccountDirectory,
   getAllSystemUsers,
   approveUser,
   rejectUser,
   toggleUserStatus,
+  toggleCoreStatus,
   adminResetPassword,
-  deleteSystemUser
+  resetCorePassword,
+  deleteSystemUser,
+  deleteCoreUser
 } = require('../controllers/userManageController');
 const { getHospitalAnalytics } = require('../controllers/analyticsController');
 const { getShiftReportHistory, getCustomFormsHistory } = require('../controllers/submissionHistoryController');
@@ -44,12 +48,13 @@ router.get('/submission-history/custom-forms', auth, requireAdmin, getCustomForm
 
 // Core 13 Accounts
 router.get('/accounts', auth, requireAdmin, getAllAccounts);
+router.get('/account-directory', auth, requireAdmin, getAccountDirectory);
 router.get('/account-requests', auth, requireAdmin, getAccountRequestCount);
 router.put('/accounts/:id/password', auth, requireAdmin, updateAccountPassword);
 router.post('/accounts', auth, requireAdmin, createAccount);
-router.delete('/accounts/:id', auth, requireAdmin, (req, res) => {
-  res.status(403).json({ success: false, error: 'Không thể xóa 13 tài khoản cốt lõi của hệ thống.' });
-});
+router.put('/accounts/:id/status', auth, requireAdmin, toggleCoreStatus);
+router.post('/accounts/:id/reset-password', auth, requireAdmin, resetCorePassword);
+router.delete('/accounts/:id', auth, requireAdmin, deleteCoreUser);
 
 // Extended System Users (Pending, Approval, Temporary Reset Password)
 router.get('/system-users', auth, requireAdmin, getAllSystemUsers);

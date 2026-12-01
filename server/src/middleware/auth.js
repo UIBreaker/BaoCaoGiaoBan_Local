@@ -1,63 +1,40 @@
 const jwt = require('jsonwebtoken');
+const pool = require('../config/db');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
-const auth = (req, res, next) => {
+const auth = async (req, res, next) => {
+  let decoded;
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    if (!token) {
-      return res.status(401).json({ success: false, error: 'Access denied. No token provided.' });
-    }
+    const token = req.header('Authorization')?.replace(/^Bearer /, '');
+    if (token) decoded = jwt.verify(token, JWT_SECRET);
+  } catch {
+    // Invalid and expired tokens use the same response.
+  }
+  const invalidSession = () => res.status(401).json({
+    success: false, error: 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.'
+  });
+  if (!Number.isSafeInteger(decoded?.userId) || typeof decoded.username !== 'string' ||
+      !['core', 'system'].includes(decoded.source)) return invalidSession();
 
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded;
+  try {
+    const { source } = decoded;
+    const table = source === 'system' ? 'system_users' : 'users';
+    const [[user]] = await pool.query(
+      "SELECT role, department_code, auth_version FROM ?? WHERE id = ? AND username = ? AND status = 'active' AND deleted_at IS NULL",
+      [table, decoded.userId, decoded.username]
+    );
+    if (!user || user.auth_version !== (decoded.authVersion ?? 0)) return invalidSession();
+    req.user = { ...decoded, source, role: user.role, departmentCode: user.department_code, authVersion: user.auth_version };
     next();
   } catch (error) {
-    res.status(401).json({ success: false, error: 'Invalid token.' });
+    next(error);
   }
 };
 
-const adminOnly = async (req, res, next) => {
-  if (!req.user) {
-    return res.status(401).json({ success: false, error: 'Access denied. Please log in.' });
-  }
-
-  const role = String(req.user.role || '').toLowerCase();
-  const dept = String(req.user.departmentCode || req.user.department_code || '').toLowerCase();
-  const username = String(req.user.username || '').toLowerCase();
-
-  if (
-    role === 'admin' || 
-    dept === 'admin' || 
-    dept === 'khnv' || 
-    username === 'admin' || 
-    username === 'khnv' ||
-    username === 'khnv.bvbl'
-  ) {
-    return next();
-  }
-
-  // Fallback: check database directly for user's actual role in case token is legacy
-  if (req.user.userId) {
-    try {
-      const pool = require('../config/db');
-      const [rows] = await pool.execute('SELECT role, department_code, username FROM users WHERE id = ?', [req.user.userId]);
-      if (rows && rows.length > 0) {
-        const dbUser = rows[0];
-        const dbRole = String(dbUser.role || '').toLowerCase();
-        const dbDept = String(dbUser.department_code || '').toLowerCase();
-        const dbUsername = String(dbUser.username || '').toLowerCase();
-        if (dbRole === 'admin' || dbDept === 'admin' || dbDept === 'khnv' || dbUsername === 'admin' || dbUsername === 'khnv') {
-          req.user.role = 'admin';
-          return next();
-        }
-      }
-    } catch (e) {
-      console.warn('adminOnly DB fallback check error:', e.message);
-    }
-  }
-
-  res.status(403).json({ success: false, error: 'Access denied. Admin only.' });
+const adminOnly = (req, res, next) => {
+  if (req.user?.role === 'admin') return next();
+  res.status(403).json({ success: false, error: 'Chỉ quản trị viên mới có quyền thực hiện thao tác này.' });
 };
 
 module.exports = { auth, adminOnly, requireAdmin: adminOnly };

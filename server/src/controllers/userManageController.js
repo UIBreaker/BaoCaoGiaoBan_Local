@@ -109,45 +109,28 @@ const register = async (req, res, next) => {
 const requestPasswordReset = async (req, res, next) => {
   try {
     const { username } = req.body;
-
-    if (!username) {
+    const cleanUsername = typeof username === 'string' ? username.trim() : '';
+    if (!cleanUsername) {
       return res.status(400).json({
         success: false,
         error: 'Vui lòng nhập tên đăng nhập cần cấp lại mật khẩu.'
       });
     }
 
-    const cleanUsername = String(username).trim().toLowerCase();
-
-    // Check system_users
-    const [sysUsers] = await pool.execute(
-      'SELECT id, full_name, username, department_name FROM system_users WHERE LOWER(username) = ?',
-      [cleanUsername]
-    );
-
-    if (sysUsers.length > 0) {
-      await pool.execute(
-        'UPDATE system_users SET reset_requested = 1, reset_requested_at = NOW() WHERE id = ?',
-        [sysUsers[0].id]
+    // Match login precedence if a restored database has the same username in both tables.
+    for (const table of ['users', 'system_users']) {
+      const [[account]] = await pool.query('SELECT id FROM ?? WHERE LOWER(username) = LOWER(?) LIMIT 1', [table, cleanUsername]);
+      if (!account) continue;
+      const [result] = await pool.query(
+        'UPDATE ?? SET reset_requested = 1, reset_requested_at = COALESCE(reset_requested_at, CURRENT_TIMESTAMP) WHERE id = ?',
+        [table, account.id]
       );
-
-      return res.json({
-        success: true,
-        message: `Yêu cầu cấp lại mật khẩu cho tài khoản "${cleanUsername}" đã được gửi tới Ban Quản Trị. Vui lòng liên hệ Admin để nhận mật khẩu tạm thời.`
-      });
-    }
-
-    // If core user
-    const [coreUsers] = await pool.execute(
-      'SELECT id, username FROM users WHERE LOWER(username) = ?',
-      [cleanUsername]
-    );
-
-    if (coreUsers.length > 0) {
-      return res.json({
-        success: true,
-        message: `Yêu cầu đã được ghi nhận. Với tài khoản cốt lõi "${cleanUsername}", vui lòng liên hệ trực tiếp Ban Quản Trị phòng KHNV để được hỗ trợ.`
-      });
+      if (result.affectedRows > 0) {
+        return res.json({
+          success: true,
+          message: 'Đã gửi yêu cầu cấp lại mật khẩu đến quản trị viên phòng KHNV.'
+        });
+      }
     }
 
     return res.status(404).json({
@@ -256,7 +239,7 @@ const changePassword = async (req, res, next) => {
 
       const newHash = await bcrypt.hash(newPassword, 10);
       await pool.execute(
-        'UPDATE users SET password_hash = ? WHERE id = ?',
+        'UPDATE users SET password_hash = ?, reset_requested = 0, reset_requested_at = NULL WHERE id = ?',
         [newHash, user.id]
       );
 
@@ -270,6 +253,17 @@ const changePassword = async (req, res, next) => {
       success: false,
       error: 'Không tìm thấy tài khoản trong hệ thống.'
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getAccountRequestCount = async (req, res, next) => {
+  try {
+    const [[{ count }]] = await pool.query(
+      "SELECT (SELECT COUNT(*) FROM users WHERE reset_requested = 1) + (SELECT COUNT(*) FROM system_users WHERE status = 'pending' OR reset_requested = 1) AS count"
+    );
+    res.set('Cache-Control', 'no-store').json({ success: true, data: { count: Number(count) } });
   } catch (error) {
     next(error);
   }
@@ -399,6 +393,7 @@ module.exports = {
   register,
   requestPasswordReset,
   changePassword,
+  getAccountRequestCount,
   getAllSystemUsers,
   approveUser,
   rejectUser,

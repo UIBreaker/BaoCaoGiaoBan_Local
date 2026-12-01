@@ -1,10 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   FaUserShield, 
-  FaUsers, 
   FaKey, 
-  FaPlus, 
-  FaEdit, 
   FaTrash, 
   FaSpinner, 
   FaCheckCircle, 
@@ -12,8 +9,6 @@ import {
   FaTimes,
   FaCopy,
   FaCheck,
-  FaShieldAlt,
-  FaHospitalUser,
   FaLock,
   FaUnlockAlt,
   FaUserCheck,
@@ -24,18 +19,14 @@ import api from '../../../services/api';
 import systemUserService from '../../../services/systemUserService';
 import CountUpNumber from '../../common/CountUpNumber';
 
-const AccountsTab = () => {
-  // Sub-tab: 'core' | 'system'
-  const [subTab, setSubTab] = useState('system');
+const needsAction = account => account.status === 'pending' || Number(account.reset_requested) === 1;
 
-  // Core Accounts State
-  const [coreAccounts, setCoreAccounts] = useState([]);
-  const [loadingCore, setLoadingCore] = useState(false);
-
-  // System Users State
-  const [systemUsers, setSystemUsers] = useState([]);
-  const [loadingSystem, setLoadingSystem] = useState(false);
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pending' | 'active' | 'reset_requested' | 'suspended'
+const AccountsTab = ({ requestCount, onRequestsChanged }) => {
+  const [accounts, setAccounts] = useState([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [statusFilter, setStatusFilter] = useState('available');
+  const latestRequest = useRef(0);
 
   // Temporary Password Modal State
   const [tempPassModal, setTempPassModal] = useState({
@@ -54,47 +45,47 @@ const AccountsTab = () => {
     loading: false
   });
 
-  // Fetch Core 13 Accounts
-  const fetchCoreAccounts = async () => {
-    setLoadingCore(true);
+  const fetchAccounts = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setLoadingAccounts(true);
+    setLoadError('');
     try {
-      const res = await api.get('/admin/accounts');
-      if (res.data && res.data.success) {
-        setCoreAccounts(res.data.data || []);
-      }
-    } catch (err) {
-      console.error('Error fetching core accounts:', err);
+      const [core, staff] = await Promise.all([
+        api.get('/admin/accounts', { useCache: false }),
+        systemUserService.getAllSystemUsers()
+      ]);
+      if (request !== latestRequest.current) return;
+      const combined = [
+        ...core.data.data.map(account => ({
+          ...account, source: 'core', status: 'active',
+          full_name: account.full_name || account.department_name
+        })),
+        ...staff.data.map(account => ({ ...account, source: 'staff' }))
+      ];
+      combined.sort((a, b) => Number(needsAction(b)) - Number(needsAction(a)));
+      setAccounts(combined);
+    } catch {
+      if (request === latestRequest.current) setLoadError('Không tải được danh sách tài khoản. Hãy bấm Làm mới.');
     } finally {
-      setLoadingCore(false);
+      if (request === latestRequest.current) setLoadingAccounts(false);
     }
-  };
-
-  // Fetch System Users
-  const fetchSystemUsers = async () => {
-    setLoadingSystem(true);
-    try {
-      const res = await systemUserService.getAllSystemUsers();
-      if (res && res.success) {
-        setSystemUsers(res.data || []);
-      }
-    } catch (err) {
-      console.error('Error fetching system users:', err);
-    } finally {
-      setLoadingSystem(false);
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchCoreAccounts();
-    fetchSystemUsers();
-  }, []);
+    fetchAccounts();
+    return () => { latestRequest.current++; };
+  }, [fetchAccounts, requestCount]);
+
+  const refreshAfterChange = async () => {
+    await Promise.all([fetchAccounts(), onRequestsChanged?.()]);
+  };
 
   // System User Actions
   const handleApprove = async (id, name) => {
     try {
       const res = await systemUserService.approveUser(id);
       if (res && res.success) {
-        await fetchSystemUsers();
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Không thể phê duyệt: ' + (err.response?.data?.error || err.message));
@@ -106,7 +97,7 @@ const AccountsTab = () => {
     try {
       const res = await systemUserService.rejectUser(id);
       if (res && res.success) {
-        await fetchSystemUsers();
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Không thể từ chối: ' + (err.response?.data?.error || err.message));
@@ -118,7 +109,7 @@ const AccountsTab = () => {
     try {
       const res = await systemUserService.toggleUserStatus(id, nextStatus);
       if (res && res.success) {
-        await fetchSystemUsers();
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Lỗi cập nhật trạng thái: ' + (err.response?.data?.error || err.message));
@@ -140,7 +131,7 @@ const AccountsTab = () => {
           temporaryPassword: res.data.temporaryPassword,
           copied: false
         });
-        await fetchSystemUsers();
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Lỗi cấp lại mật khẩu: ' + (err.response?.data?.error || err.message));
@@ -152,7 +143,7 @@ const AccountsTab = () => {
     try {
       const res = await systemUserService.deleteSystemUser(id);
       if (res && res.success) {
-        setSystemUsers(prev => prev.filter(u => u.id !== id));
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Không thể xóa: ' + (err.response?.data?.error || err.message));
@@ -179,7 +170,7 @@ const AccountsTab = () => {
       if (res.data && res.data.success) {
         alert('Cập nhật mật khẩu tài khoản thành công!');
         setEditPasswordModal({ isOpen: false, account: null, newPassword: '', loading: false });
-        await fetchCoreAccounts();
+        await refreshAfterChange();
       }
     } catch (err) {
       alert('Lỗi: ' + (err.response?.data?.error || err.message));
@@ -187,16 +178,12 @@ const AccountsTab = () => {
     }
   };
 
-  // Filtered System Users
-  const pendingCount = systemUsers.filter(u => u.status === 'pending').length;
-  const resetCount = systemUsers.filter(u => Number(u.reset_requested) === 1).length;
-
-  const filteredSystemUsers = systemUsers.filter(u => {
-    if (statusFilter === 'pending') return u.status === 'pending';
-    if (statusFilter === 'active') return u.status === 'active';
-    if (statusFilter === 'suspended') return u.status === 'suspended';
-    if (statusFilter === 'reset_requested') return Number(u.reset_requested) === 1;
-    return true;
+  const pendingCount = accounts.filter(account => account.status === 'pending').length;
+  const resetCount = accounts.filter(account => Number(account.reset_requested) === 1).length;
+  const filteredAccounts = accounts.filter(account => {
+    if (statusFilter === 'available') return account.status === 'active' || needsAction(account);
+    if (statusFilter === 'reset_requested') return Number(account.reset_requested) === 1;
+    return statusFilter === 'all' || account.status === statusFilter;
   });
 
   return (
@@ -230,79 +217,17 @@ const AccountsTab = () => {
           </div>
           <div>
             <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '800', color: '#0F2C59' }}>
-              Quản Trị Tài Khoản & Phân Quyền Bảo Mật
+              Quản lý tài khoản
             </h3>
             <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.8rem', color: '#64748B' }}>
-              Bảo vệ 13 tài khoản cốt lõi và quản lý vòng đời tài khoản nhân viên mở rộng.
+              Xem tài khoản đang hoạt động, duyệt đăng ký và xử lý yêu cầu cấp lại mật khẩu.
             </p>
           </div>
         </div>
 
-        {/* Sub-tab Switcher */}
-        <div style={{
-          backgroundColor: '#F1F5F9',
-          padding: '0.3rem',
-          borderRadius: '10px',
-          display: 'flex',
-          gap: '0.35rem'
-        }}>
-          <button
-            type="button"
-            onClick={() => setSubTab('system')}
-            style={{
-              padding: '0.45rem 0.95rem',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor: subTab === 'system' ? '#2563EB' : 'transparent',
-              color: subTab === 'system' ? '#FFFFFF' : '#475569',
-              fontWeight: subTab === 'system' ? '800' : '600',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem'
-            }}
-          >
-            <FaUsers /> Tài Khoản Nhân Viên Mở Rộng
-            {(pendingCount > 0 || resetCount > 0) && (
-              <span style={{
-                backgroundColor: '#DC2626',
-                color: '#FFFFFF',
-                borderRadius: '999px',
-                padding: '0.1rem 0.45rem',
-                fontSize: '0.7rem',
-                fontWeight: '900'
-              }}>
-                {pendingCount + resetCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('core')}
-            style={{
-              padding: '0.45rem 0.95rem',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor: subTab === 'core' ? '#2563EB' : 'transparent',
-              color: subTab === 'core' ? '#FFFFFF' : '#475569',
-              fontWeight: subTab === 'core' ? '800' : '600',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem'
-            }}
-          >
-            <FaShieldAlt /> 13 Tài Khoản Cốt Lõi (12 Khoa & Admin)
-          </button>
-        </div>
       </div>
-
-      {/* ================= SUB-TAB 1: SYSTEM USERS ================= */}
-      {subTab === 'system' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {loadError && <p role="alert">{loadError}</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* Summary KPI Cards */}
           <div style={{
             display: 'grid',
@@ -312,7 +237,7 @@ const AccountsTab = () => {
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', borderLeft: '5px solid #2563EB', padding: '1rem 1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
               <div>
                 <div style={{ fontSize: '1.8rem', fontWeight: '900', color: '#1E40AF', lineHeight: 1, fontFamily: "'Roboto Mono', monospace" }}>
-                  <CountUpNumber value={systemUsers.length} duration={800} />
+                  <CountUpNumber value={accounts.length} duration={800} />
                 </div>
                 <div style={{ fontSize: '0.78rem', fontWeight: '800', color: '#0F2C59', marginTop: '4px' }}>TỔNG TÀI KHOẢN</div>
               </div>
@@ -321,7 +246,7 @@ const AccountsTab = () => {
             <div style={{ backgroundColor: '#FFFFFF', borderRadius: '14px', border: '1px solid #E2E8F0', borderLeft: '5px solid #10B981', padding: '1rem 1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
               <div>
                 <div style={{ fontSize: '1.8rem', fontWeight: '900', color: '#16A34A', lineHeight: 1, fontFamily: "'Roboto Mono', monospace" }}>
-                  <CountUpNumber value={systemUsers.filter(u => u.status === 'active').length} duration={800} />
+                  <CountUpNumber value={accounts.filter(u => u.status === 'active').length} duration={800} />
                 </div>
                 <div style={{ fontSize: '0.78rem', fontWeight: '800', color: '#065F46', marginTop: '4px' }}>ĐANG HOẠT ĐỘNG</div>
               </div>
@@ -360,7 +285,8 @@ const AccountsTab = () => {
           }}>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               {[
-                { key: 'all', label: `Tất cả (${systemUsers.length})` },
+                { key: 'available', label: 'Đang hoạt động và cần xử lý' },
+                { key: 'all', label: `Tất cả (${accounts.length})` },
                 { key: 'pending', label: `⏳ Chờ duyệt (${pendingCount})`, color: '#D97706' },
                 { key: 'reset_requested', label: `🔑 Yêu cầu cấp lại MK (${resetCount})`, color: '#DC2626' },
                 { key: 'active', label: '✅ Đang hoạt động', color: '#16A34A' },
@@ -388,8 +314,8 @@ const AccountsTab = () => {
 
             <button
               type="button"
-              onClick={fetchSystemUsers}
-              disabled={loadingSystem}
+              onClick={refreshAfterChange}
+              disabled={loadingAccounts}
               style={{
                 backgroundColor: '#F8FAFC',
                 border: '1px solid #CBD5E1',
@@ -403,7 +329,7 @@ const AccountsTab = () => {
                 gap: '0.35rem'
               }}
             >
-              <FaSync className={loadingSystem ? 'spinner' : ''} /> Làm mới
+              <FaSync className={loadingAccounts ? 'spinner' : ''} /> Làm mới
             </button>
           </div>
 
@@ -415,7 +341,7 @@ const AccountsTab = () => {
             overflow: 'hidden',
             boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
           }}>
-            {loadingSystem ? (
+            {loadingAccounts ? (
               <div style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem', borderBottom: '1px solid #F1F5F9' }}>
@@ -426,7 +352,7 @@ const AccountsTab = () => {
                   </div>
                 ))}
               </div>
-            ) : filteredSystemUsers.length === 0 ? (
+            ) : filteredAccounts.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '3.5rem 1rem', color: '#64748B' }}>
                 <FaUsers style={{ fontSize: '2.8rem', color: '#CBD5E1', marginBottom: '0.65rem' }} />
                 <p>Không có tài khoản nào phù hợp với bộ lọc.</p>
@@ -446,7 +372,7 @@ const AccountsTab = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredSystemUsers.map((user, idx) => {
+                    {filteredAccounts.map((user, idx) => {
                       const isPending = user.status === 'pending';
                       const isResetRequested = Number(user.reset_requested) === 1;
                       const isMustChangePass = Number(user.must_change_password) === 1;
@@ -454,7 +380,7 @@ const AccountsTab = () => {
 
                       return (
                         <tr
-                          key={user.id}
+                          key={user.source + ":" + user.id}
                           style={{
                             borderBottom: '1px solid #F1F5F9',
                             backgroundColor: isResetRequested ? '#FFFBEB' : isPending ? '#F0FDF4' : idx % 2 === 0 ? '#FFFFFF' : '#FAFAFA'
@@ -507,11 +433,19 @@ const AccountsTab = () => {
                             )}
                           </td>
                           <td style={{ padding: '0.75rem 1rem', color: '#64748B', fontSize: '0.78rem' }}>
-                            {new Date(user.created_at).toLocaleDateString('vi-VN')}
+                            {user.created_at ? new Date(user.created_at).toLocaleDateString('vi-VN') : '—'}
                           </td>
                           <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
                             <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-                              {isPending ? (
+                              {user.source === 'core' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  onClick={() => setEditPasswordModal({ isOpen: true, account: user, newPassword: '', loading: false })}
+                                >
+                                  <FaKey /> {isResetRequested ? 'Cấp lại mật khẩu' : 'Đổi mật khẩu'}
+                                </button>
+                              ) : isPending ? (
                                 <>
                                   <button
                                     type="button"
@@ -623,96 +557,7 @@ const AccountsTab = () => {
               </div>
             )}
           </div>
-        </div>
-      )}
-
-      {/* ================= SUB-TAB 2: CORE 13 ACCOUNTS ================= */}
-      {subTab === 'core' && (
-        <div style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '16px',
-          border: '1px solid #E2E8F0',
-          overflow: 'hidden',
-          boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
-        }}>
-          <div style={{ backgroundColor: '#F8FAFC', padding: '1rem 1.25rem', borderBottom: '1px solid #E2E8F0', fontSize: '0.82rem', color: '#475569', lineHeight: 1.45 }}>
-            🛡️ <strong>Danh sách 13 tài khoản cốt lõi:</strong> Bao gồm 12 Khoa/Phòng chức năng và 1 Quản trị viên phòng KHNV phục vụ luồng nộp và trình chiếu giao ban bệnh viện.
-          </div>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.86rem' }}>
-              <thead>
-                <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '2px solid #E2E8F0', color: '#0F2C59' }}>
-                  <th style={{ padding: '0.75rem 1rem', width: '45px', textAlign: 'center', fontWeight: '800' }}>STT</th>
-                  <th style={{ padding: '0.75rem 1rem', fontWeight: '800' }}>TÊN ĐĂNG NHẬP</th>
-                  <th style={{ padding: '0.75rem 1rem', fontWeight: '800' }}>KHOA / ĐƠN VỊ</th>
-                  <th style={{ padding: '0.75rem 1rem', fontWeight: '800' }}>MÃ KHOA</th>
-                  <th style={{ padding: '0.75rem 1rem', fontWeight: '800' }}>VAI TRÒ</th>
-                  <th style={{ padding: '0.75rem 1rem', textAlign: 'center', fontWeight: '800' }}>ĐỔI MẬT KHẨU</th>
-                </tr>
-              </thead>
-              <tbody>
-                {coreAccounts.map((acc, idx) => (
-                  <tr
-                    key={acc.id}
-                    style={{
-                      borderBottom: '1px solid #F1F5F9',
-                      backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#FAFAFA'
-                    }}
-                  >
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center', color: '#94A3B8', fontWeight: '700' }}>
-                      {idx + 1}
-                    </td>
-                    <td style={{ padding: '0.75rem 1rem', fontWeight: '800', color: '#0F2C59', fontFamily: 'monospace' }}>
-                      {acc.username}
-                    </td>
-                    <td style={{ padding: '0.75rem 1rem', fontWeight: '700', color: '#1E40AF' }}>
-                      {acc.department_name}
-                    </td>
-                    <td style={{ padding: '0.75rem 1rem', color: '#64748B', fontFamily: 'monospace' }}>
-                      {acc.department_code}
-                    </td>
-                    <td style={{ padding: '0.75rem 1rem' }}>
-                      <span style={{
-                        backgroundColor: acc.role === 'admin' ? '#FEF3C7' : '#EFF6FF',
-                        color: acc.role === 'admin' ? '#92400E' : '#1E40AF',
-                        padding: '0.2rem 0.55rem',
-                        borderRadius: '6px',
-                        fontSize: '0.72rem',
-                        fontWeight: '800',
-                        textTransform: 'uppercase'
-                      }}>
-                        {acc.role === 'admin' ? 'Quản Trị Viên' : 'Khoa Phòng'}
-                      </span>
-                    </td>
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
-                      <button
-                        type="button"
-                        onClick={() => setEditPasswordModal({ isOpen: true, account: acc, newPassword: '', loading: false })}
-                        style={{
-                          backgroundColor: '#EFF6FF',
-                          color: '#2563EB',
-                          border: '1px solid #BFDBFE',
-                          borderRadius: '8px',
-                          padding: '0.35rem 0.75rem',
-                          fontWeight: '700',
-                          fontSize: '0.78rem',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.35rem'
-                        }}
-                      >
-                        <FaKey /> Đổi MK
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      </div>
 
       {/* ================= MODAL: CẤP MẬT KHẨU TẠM THỜI THÀNH CÔNG ================= */}
       {tempPassModal.isOpen && (

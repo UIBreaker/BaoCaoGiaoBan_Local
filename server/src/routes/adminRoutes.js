@@ -17,6 +17,7 @@ const {
   moveReportDate
 } = require('../controllers/adminController');
 const {
+  getAccountRequestCount,
   getAllSystemUsers,
   approveUser,
   rejectUser,
@@ -43,6 +44,7 @@ router.get('/submission-history/custom-forms', auth, requireAdmin, getCustomForm
 
 // Core 13 Accounts
 router.get('/accounts', auth, requireAdmin, getAllAccounts);
+router.get('/account-requests', auth, requireAdmin, getAccountRequestCount);
 router.put('/accounts/:id/password', auth, requireAdmin, updateAccountPassword);
 router.post('/accounts', auth, requireAdmin, createAccount);
 router.delete('/accounts/:id', auth, requireAdmin, (req, res) => {

@@ -1396,13 +1396,13 @@ const LoginPage = () => {
               }}
               >
                 <div style={{ fontSize: '0.64rem', color: '#15803D', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                  <FaDatabase style={{ color: '#059669', fontSize: '0.68rem' }} /> CSDL Cloud
+                  <FaDatabase style={{ color: '#059669', fontSize: '0.68rem' }} /> Cơ sở dữ liệu
                 </div>
                 <div style={{ fontSize: '0.74rem', fontWeight: '900', color: '#065F46', whiteSpace: 'nowrap' }}>
-                  Aiven SSL
+                  MySQL Local
                 </div>
                 <span style={{ fontSize: '0.58rem', color: '#059669', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '2px' }}>
-                  <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#10B981', display: 'inline-block' }} /> 256-bit Online
+                  Mạng nội bộ
                 </span>
               </div>
 

@@ -68,6 +68,8 @@ const ensureSchema = async (connOrPool) => {
       'ALTER TABLE critical_cases ADD CONSTRAINT fk_critical_cases_report FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE',
       // User Profile & Medical Credentials Columns
       'ALTER TABLE users ADD COLUMN full_name VARCHAR(150) DEFAULT NULL',
+      'ALTER TABLE users ADD COLUMN reset_requested TINYINT(1) NOT NULL DEFAULT 0',
+      'ALTER TABLE users ADD COLUMN reset_requested_at TIMESTAMP NULL DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN avatar_url LONGTEXT DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN phone VARCHAR(50) DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN email VARCHAR(150) DEFAULT NULL',

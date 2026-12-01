@@ -681,7 +681,7 @@ const exportReports = async (req, res, next) => {
 const getAllAccounts = async (req, res, next) => {
   try {
     const [users] = await pool.execute(
-      'SELECT id, username, department_code, department_name, role FROM users'
+      'SELECT id, username, full_name, department_code, department_name, role, created_at, reset_requested, reset_requested_at FROM users'
     );
 
     users.sort((a, b) => {
@@ -713,7 +713,10 @@ const updateAccountPassword = async (req, res, next) => {
     }
 
     const password_hash = await bcrypt.hash(String(newPassword).trim(), 10);
-    await pool.execute('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash, id]);
+    await pool.execute(
+      'UPDATE users SET password_hash = ?, reset_requested = 0, reset_requested_at = NULL WHERE id = ?',
+      [password_hash, id]
+    );
 
     res.json({
       success: true,
@@ -744,7 +747,7 @@ const updateAccountDetails = async (req, res, next) => {
 
     if (newPassword && String(newPassword).trim() !== '') {
       const password_hash = await bcrypt.hash(String(newPassword).trim(), 10);
-      query += ', password_hash = ?';
+      query += ', password_hash = ?, reset_requested = 0, reset_requested_at = NULL';
       params.push(password_hash);
     }
 

@@ -30,7 +30,7 @@ const {
   deleteCoreUser
 } = require('../controllers/userManageController');
 const { getHospitalAnalytics } = require('../controllers/analyticsController');
-const { getShiftReportHistory, getCustomFormsHistory } = require('../controllers/submissionHistoryController');
+const { getShiftReportHistory, getShiftReportVersion, getCustomFormsHistory } = require('../controllers/submissionHistoryController');
 const { auth, adminOnly: requireAdmin } = require('../middleware/auth');
 
 router.get('/departments/:date', auth, requireAdmin, getDepartmentStatus);
@@ -44,6 +44,7 @@ router.get('/export-reports', auth, requireAdmin, exportReports);
 
 // Submission History & Realtime Monitoring
 router.get('/submission-history/shift-reports', auth, requireAdmin, getShiftReportHistory);
+router.get('/submission-history/shift-reports/:reportId/versions/:versionId', auth, requireAdmin, getShiftReportVersion);
 router.get('/submission-history/custom-forms', auth, requireAdmin, getCustomFormsHistory);
 
 // Core 13 Accounts

@@ -1,364 +1,223 @@
-import React from 'react';
-import { 
-  FaHistory, 
-  FaTimes, 
-  FaCalendarAlt, 
-  FaHospital, 
-  FaUserMd, 
-  FaClock, 
-  FaEdit, 
-  FaCheckCircle, 
-  FaExchangeAlt,
-  FaFileAlt
-} from 'react-icons/fa';
+import React, { useEffect, useRef, useState } from 'react';
+import { FaClock, FaExchangeAlt, FaFileAlt } from 'react-icons/fa';
+import { Modal } from '../../ui';
+import submissionHistoryService from '../../../services/submissionHistoryService';
+import { formatShiftDate, formatSubmissionTime } from '../../../utils/submissionTime';
+import { getLabel } from '../../../utils/medicalFormatters';
 
-const parseUtcDate = (val) => {
-  if (!val) return null;
-  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
-  const s = String(val).trim();
-  if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
-    return new Date(s.replace(' ', 'T') + 'Z');
-  }
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? null : d;
+const textLabels = {
+  report_date: 'Ngày trực khi nộp', doctor_name: 'Bác sĩ trực', nurse_name: 'Điều dưỡng trực',
+  room: 'Phòng trực', shift_time: 'Giờ trực', patient_name: 'Họ tên người bệnh', age: 'Tuổi',
+  birth_year: 'Năm sinh', address: 'Địa chỉ', admission_time: 'Giờ vào viện', reason: 'Lý do',
+  diagnosis: 'Chẩn đoán', medical_history: 'Bệnh sử', clinical_symptoms: 'Triệu chứng lâm sàng',
+  clinical_tests: 'Cận lâm sàng', condition_summary: 'Diễn biến', treatment: 'Điều trị',
+  notes: 'Ghi chú', ghiChu: 'Ghi chú', images: 'Hình ảnh', initial_treatment: 'Xử trí ban đầu', progress_notes: 'Diễn biến',
+  preoperative_diagnosis: 'Chẩn đoán trước mổ', postoperative_diagnosis: 'Chẩn đoán sau mổ',
+  consultation_order: 'Chỉ định hội chẩn', current_status: 'Tình trạng hiện tại',
+  admission_status: 'Tình trạng lúc vào viện', emergency_treatment: 'Xử trí cấp cứu', final_outcome: 'Kết quả'
 };
-
-const formatFullDateTimeVN = (dateInput) => {
-  if (!dateInput) return '—';
-  try {
-    const d = parseUtcDate(dateInput);
-    if (!d) return String(dateInput);
-    const hours = String(d.getHours()).padStart(2, '0');
-    const minutes = String(d.getMinutes()).padStart(2, '0');
-    const seconds = String(d.getSeconds()).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${hours}:${minutes}:${seconds} — Ngày ${day}/${month}/${year}`;
-  } catch {
-    return String(dateInput);
-  }
+const caseGroups = {
+  transferCases: 'Ca chuyển viện', surgeryCases: 'Ca phẫu thuật',
+  criticalCases: 'Ca bệnh nặng', deathCases: 'Ca tử vong / nặng về'
 };
-
-const formatDateVN = (dateStr) => {
-  if (!dateStr) return '';
-  const parts = String(dateStr).split('-');
-  if (parts.length === 3) {
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
-  }
-  return dateStr;
+const caseMetadata = new Set(['id', 'report_id', 'created_at', 'updated_at']);
+const parseJson = value => {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return value; }
 };
+const canonicalJson = value => JSON.stringify(value, (_, item) => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+});
 
-const ReportRevisionHistoryModal = ({
-  isOpen,
-  onClose,
-  report
-}) => {
-  if (!isOpen || !report) return null;
+function reportFields(report) {
+  const fields = new Map();
+  const add = (group, path, value) => {
+    if (value === undefined) return;
+    if (value && typeof value === 'object' && Object.keys(value).length) {
+      Object.entries(value).forEach(([key, child]) => add(group, [...path, key], child));
+      return;
+    }
+    const label = path.map(key => /^\d+$/.test(key) ? `Mục ${Number(key) + 1}` : (textLabels[key] || getLabel(key))).join(' / ');
+    fields.set(JSON.stringify([group, ...path]), { group, label, value, isDate: path[0] === 'report_date' });
+  };
 
-  const revisionLogs = report.revisionLogs || [];
-  const editLogs = revisionLogs.filter(l => l.actionType === 'UPDATE' || l.actionType === 'MOVE');
+  ['report_date', 'doctor_name', 'nurse_name', 'room', 'shift_time'].forEach(key => add('Thông tin ca trực', [key], report[key]));
+  add('Thông tin ca trực', ['Nhân sự ngoài giờ'], parseJson(report.overtime_staff));
+  const metrics = parseJson(report.report_data);
+  if (metrics && typeof metrics === 'object' && Object.keys(metrics).length) {
+    Object.entries(metrics).forEach(([key, value]) => add('Số liệu chuyên môn', [key], value));
+  } else {
+    add('Số liệu chuyên môn', ['Nội dung'], metrics);
+  }
+  Object.entries(caseGroups).forEach(([key, group]) => {
+    (report[key] || []).forEach((item, position) => {
+      const caseGroup = `${group} ${position + 1}`;
+      Object.entries(item).filter(([field]) => field !== 'images' && !caseMetadata.has(field))
+        .forEach(([field, value]) => add(caseGroup, [field], value));
+      (item.images || []).forEach((image, index) => {
+        fields.set(JSON.stringify([caseGroup, 'images', index]), {
+          group: caseGroup, label: `Ảnh ${index + 1}`, value: image, isImage: true
+        });
+      });
+    });
+  });
+  return fields;
+}
+
+const inlineImage = /^data:image\/(?:jpeg|png|gif|webp|bmp|avif);base64,[a-z0-9+/=\r\n]+$/i;
+
+function FieldValue({ field }) {
+  if (!field) return <span className="version-muted">Không có trường</span>;
+  const { value, isDate, isImage } = field;
+  if (isImage) {
+    const source = typeof value === 'string' ? value : value?.url;
+    const url = typeof source === 'string' ? source : '';
+    const name = typeof value?.name === 'string' && value.name ? value.name : 'Ảnh đính kèm';
+    return inlineImage.test(url) ? (
+      <a className="version-image-link" href={url} download={name} title="Tải ảnh đã lưu">
+        <img className="version-image" src={url} alt="Ảnh trong lượt nộp" />{name}
+      </a>
+    ) : <span>{name}<small className="version-muted">{url && !url.startsWith('data:') ? url : 'Không có ảnh xem trước'}</small></span>;
+  }
+  if (value === null || value === '' || (typeof value === 'object' && !Object.keys(value).length)) {
+    return <span className="version-muted" title={JSON.stringify(value)}>Trống</span>;
+  }
+  if (typeof value === 'string' && inlineImage.test(value)) {
+    return <a href={value} download="anh-bao-cao" title="Tải ảnh đã lưu"><img className="version-image" src={value} alt="Ảnh trong lượt nộp" /></a>;
+  }
+  if (typeof value === 'string' && value.startsWith('data:')) return <span>Tệp đính kèm</span>;
+  return <span title={typeof value === 'number' ? 'Kiểu số' : undefined}>{isDate ? formatShiftDate(value) : String(value)}</span>;
+}
+
+function VersionContents({ reports }) {
+  const comparing = reports.length === 2;
+  const before = reportFields(reports[0].report);
+  const after = comparing ? reportFields(reports[1].report) : new Map();
+  const groups = new Map();
+  let changed = 0;
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const left = before.get(key);
+    const right = after.get(key);
+    if (comparing && left && right && canonicalJson(left.value) === canonicalJson(right.value)) continue;
+    const { group, label } = left || right;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push({ key, label, left, right });
+    changed++;
+  }
+
+  if (comparing && !changed) return <p className="version-note" role="status">Nội dung hai lượt nộp giống nhau.</p>;
+  return (
+    <section className="version-result">
+      <h4>{comparing ? `${changed} trường thay đổi` : 'Nội dung lượt nộp'}</h4>
+      {comparing && <p className="version-muted">Các ca bệnh được đối chiếu theo vị trí trong mỗi lượt. Thay đổi thứ tự ca cũng sẽ xuất hiện trong kết quả.</p>}
+      {[...groups].map(([group, rows]) => (
+        <div key={group} className="version-group">
+          <h5>{group}</h5>
+          <table>
+            <thead><tr><th scope="col">Trường dữ liệu</th><th scope="col">{comparing ? 'Bản đối chiếu' : 'Giá trị'}</th>{comparing && <th scope="col">Bản so sánh</th>}</tr></thead>
+            <tbody>{rows.map(({ key, label, left, right }) => (
+              <tr key={key}>
+                <th scope="row">{label}</th><td><FieldValue field={left} /></td>
+                {comparing && <td className="version-after"><FieldValue field={right} /></td>}
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export default function ReportRevisionHistoryModal({ onClose, report }) {
+  let revisionNumber = 0;
+  const submissions = report.revisionLogs.filter(log => log.submissionKind).map(log => ({
+    ...log,
+    label: log.submissionKind === 'initial' ? 'Nộp lần đầu'
+      : `${report.firstSubmittedAt ? 'Nộp lại lần' : 'Nộp lại · mốc ghi nhận'} ${++revisionNumber}`
+  }));
+  const oldLogs = report.revisionLogs.filter(log => !log.submissionKind);
+  const stored = submissions.filter(log => log.hasSnapshot);
+  const [before, setBefore] = useState(stored.at(-2)?.id || '');
+  const [after, setAfter] = useState(stored.at(-1)?.id || '');
+  const [selection, setSelection] = useState([]);
+  const [loaded, setLoaded] = useState(null);
+  const [error, setError] = useState('');
+  const resultRef = useRef(null);
+
+  useEffect(() => {
+    if (!selection.length) return;
+    const request = new AbortController();
+    Promise.all(selection.map(versionId => submissionHistoryService.getShiftReportVersion(report.id, versionId, request.signal)))
+      .then(results => { if (!request.signal.aborted) setLoaded(results.map(result => result.data)); })
+      .catch(error => { if (!request.signal.aborted) setError(error.response?.data?.error || 'Không tải được nội dung lượt nộp.'); });
+    return () => request.abort();
+  }, [report.id, selection]);
+
+  useEffect(() => {
+    if (loaded || error) resultRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [loaded, error]);
+
+  const show = (...ids) => {
+    setLoaded(null);
+    setError('');
+    setSelection(ids);
+  };
+  const options = stored.map(log => <option key={log.id} value={log.id}>{log.label} · {formatSubmissionTime(log.createdAt)}</option>);
+  const canCompare = stored.length >= 2;
+  const showCompare = () => show(before, after);
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor: 'rgba(15, 23, 42, 0.75)',
-      backdropFilter: 'blur(6px)',
-      WebkitBackdropFilter: 'blur(6px)',
-      zIndex: 99999,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '1.2rem',
-      animation: 'fadeIn 0.2s ease-out'
-    }}>
-      <div style={{
-        backgroundColor: '#FFFFFF',
-        borderRadius: '20px',
-        maxWidth: '620px',
-        width: '100%',
-        maxHeight: '90vh',
-        display: 'flex',
-        flexDirection: 'column',
-        boxShadow: '0 25px 60px -15px rgba(15, 44, 89, 0.35)',
-        overflow: 'hidden',
-        border: '1px solid #E2E8F0'
-      }}>
-        {/* Header */}
-        <div style={{
-          background: 'linear-gradient(135deg, #0F2C59 0%, #1E40AF 100%)',
-          color: '#FFFFFF',
-          padding: '1.25rem 1.5rem',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexShrink: 0
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '10px',
-              backgroundColor: 'rgba(255, 255, 255, 0.15)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.1rem',
-              color: '#FCD34D'
-            }}>
-              <FaHistory />
-            </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '900', letterSpacing: '-0.2px' }}>
-                Lịch Sử Nộp & Chỉnh Sửa Báo Cáo
-              </h3>
-              <p style={{ margin: 0, fontSize: '0.78rem', color: '#BFDBFE' }}>
-                Chi tiết các mốc ngày giờ nộp bản gốc và các lần sửa
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              background: 'rgba(255, 255, 255, 0.15)',
-              border: 'none',
-              color: '#FFFFFF',
-              borderRadius: '50%',
-              width: '32px',
-              height: '32px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.85rem'
-            }}
-          >
-            <FaTimes />
-          </button>
-        </div>
-
-        {/* Report Overview Bar */}
-        <div style={{
-          padding: '1rem 1.5rem',
-          backgroundColor: '#F8FAFC',
-          borderBottom: '1px solid #E2E8F0',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '0.5rem',
-          flexShrink: 0
-        }}>
+    <Modal isOpen onClose={onClose} title="Lịch sử các lượt nộp"
+      description={`${report.departmentName} · Ca trực ${formatShiftDate(report.reportDate)} · Giờ Việt Nam (UTC+7)`}
+      maxWidth="900px">
+      <div className="version-history">
+        {submissions.length ? (
+          <ol className="version-timeline">
+            {[...submissions].reverse().map(log => (
+              <li key={log.id}>
+                <span className="version-dot" aria-hidden="true"><FaClock /></span>
+                <div><strong>{log.label}</strong><time dateTime={log.createdAt}>{formatSubmissionTime(log.createdAt)}</time>
+                  {!log.hasSnapshot && <small>Chỉ có mốc thời gian</small>}
+                </div>
+                {log.hasSnapshot && <button type="button" className={selection.length === 1 && selection[0] === log.id ? 'submission-primary' : ''}
+                  onClick={() => show(log.id)} aria-label={`Xem ${log.label.toLocaleLowerCase('vi')}`}><FaFileAlt /> Xem bản nộp</button>}
+              </li>
+            ))}
+          </ol>
+        ) : <p className="version-note">Chưa có lượt nộp với thời điểm được xác định trong nhật ký.</p>}
+        {((report.status === 'submitted' && !report.firstSubmittedAt) || submissions.some(log => !log.hasSnapshot)) && <p className="version-note">
+          Nội dung các lượt nộp cũ chưa được lưu riêng. Bạn có thể xem báo cáo hiện tại từ danh sách.
+        </p>}
+        {canCompare && <section className="version-compare">
+          <h4><FaExchangeAlt /> Đối chiếu hai lượt nộp</h4>
           <div>
-            <div style={{ fontWeight: '900', color: '#0F2C59', fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <FaHospital style={{ color: '#2563EB' }} /> {report.departmentName}
+            <div className="version-compare-field">
+              <label htmlFor="history-compare-before">Bản đối chiếu</label>
+              <select id="history-compare-before" value={before} onChange={e => setBefore(e.target.value)}>{options}</select>
             </div>
-            <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '2px' }}>
-              Ca trực ngày: <strong style={{ color: '#1E40AF' }}>{formatDateVN(report.reportDate)}</strong>
-              {report.doctorName && <> • BS: <strong>{report.doctorName}</strong></>}
-              {report.nurseName && <> • ĐD: <strong>{report.nurseName}</strong></>}
+            <div className="version-compare-field">
+              <label htmlFor="history-compare-after">Bản so sánh</label>
+              <select id="history-compare-after" value={after} onChange={e => setAfter(e.target.value)}>{options}</select>
             </div>
+            <button type="button" className="submission-primary" disabled={before === after} onClick={showCompare}>Đối chiếu</button>
           </div>
-          <div>
-            <span style={{
-              backgroundColor: report.editCount > 0 ? '#FEF9C3' : '#DCFCE7',
-              color: report.editCount > 0 ? '#854D0E' : '#15803D',
-              border: `1px solid ${report.editCount > 0 ? '#FDE047' : '#86EFAC'}`,
-              padding: '0.25rem 0.75rem',
-              borderRadius: '20px',
-              fontSize: '0.78rem',
-              fontWeight: '800'
-            }}>
-              {report.editCount > 0 ? `Đã sửa ${report.editCount} lần` : 'Bản gốc (Chưa chỉnh sửa)'}
-            </span>
-          </div>
-        </div>
-
-        {/* Timeline Body */}
-        <div style={{
-          padding: '1.5rem',
-          overflowY: 'auto',
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '1.25rem'
-        }}>
-          {/* Milestone 1: Original Submission */}
-          <div style={{ display: 'flex', gap: '1rem', position: 'relative' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              backgroundColor: '#DCFCE7',
-              border: '2px solid #22C55E',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#16A34A',
-              fontSize: '1rem',
-              flexShrink: 0,
-              zIndex: 2
-            }}>
-              <FaCheckCircle />
-            </div>
-            <div style={{
-              flex: 1,
-              backgroundColor: '#F0FDF4',
-              border: '1.5px solid #BBF7D0',
-              borderRadius: '12px',
-              padding: '0.85rem 1rem'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
-                <span style={{
-                  backgroundColor: '#22C55E',
-                  color: '#FFFFFF',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
-                  fontSize: '0.7rem',
-                  fontWeight: '800',
-                  textTransform: 'uppercase'
-                }}>
-                  LẦN 1: NỘP BẢN GỐC
-                </span>
-                <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#166534' }}>
-                  🕒 {formatFullDateTimeVN(report.createdAt)}
-                </span>
-              </div>
-              <div style={{ fontSize: '0.82rem', color: '#14532D', marginTop: '0.45rem', lineHeight: 1.4 }}>
-                Khoa đã hoàn tất nộp báo cáo ban đầu lên Cổng giao ban.
-                {report.doctorName && <div>Bác sĩ trực: <strong>{report.doctorName}</strong> {report.nurseName ? `• Điều dưỡng: ${report.nurseName}` : ''}</div>}
-              </div>
-            </div>
-          </div>
-
-          {/* Revisions from Audit Logs */}
-          {editLogs.map((log, index) => {
-            const isMove = log.changesSummary?.includes('CHUYỂN NGÀY BÁO CÁO');
-            return (
-              <div key={log.id || index} style={{ display: 'flex', gap: '1rem', position: 'relative' }}>
-                <div style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: '50%',
-                  backgroundColor: isMove ? '#EFF6FF' : '#FEF3C7',
-                  border: `2px solid ${isMove ? '#3B82F6' : '#F59E0B'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: isMove ? '#2563EB' : '#D97706',
-                  fontSize: '0.95rem',
-                  flexShrink: 0,
-                  zIndex: 2
-                }}>
-                  {isMove ? <FaExchangeAlt /> : <FaEdit />}
-                </div>
-                <div style={{
-                  flex: 1,
-                  backgroundColor: isMove ? '#F0F7FF' : '#FFFBEB',
-                  border: `1.5px solid ${isMove ? '#BFDBFE' : '#FDE68A'}`,
-                  borderRadius: '12px',
-                  padding: '0.85rem 1rem'
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
-                    <span style={{
-                      backgroundColor: isMove ? '#2563EB' : '#D97706',
-                      color: '#FFFFFF',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      fontSize: '0.7rem',
-                      fontWeight: '800',
-                      textTransform: 'uppercase'
-                    }}>
-                      {isMove ? 'CHUYỂN NGÀY BÁO CÁO' : `LẦN SỬA #${index + 1}`}
-                    </span>
-                    <span style={{ fontSize: '0.82rem', fontWeight: '800', color: isMove ? '#1E40AF' : '#92400E' }}>
-                      🕒 {formatFullDateTimeVN(log.createdAt)}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.82rem', color: isMove ? '#1E3A8A' : '#78350F', marginTop: '0.45rem', lineHeight: 1.4 }}>
-                    {log.changesSummary || (log.doctorName ? `Cập nhật chỉnh sửa báo cáo bởi ${log.doctorName}` : 'Cập nhật lại số liệu chuyên môn.')}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Fallback if editCount > 0 but no detailed audit rows */}
-          {editLogs.length === 0 && report.editCount > 0 && (
-            <div style={{ display: 'flex', gap: '1rem', position: 'relative' }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                backgroundColor: '#FEF3C7',
-                border: '2px solid #F59E0B',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#D97706',
-                fontSize: '0.95rem',
-                flexShrink: 0
-              }}>
-                <FaEdit />
-              </div>
-              <div style={{
-                flex: 1,
-                backgroundColor: '#FFFBEB',
-                border: '1.5px solid #FDE68A',
-                borderRadius: '12px',
-                padding: '0.85rem 1rem'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ backgroundColor: '#D97706', color: '#fff', padding: '2px 8px', borderRadius: '6px', fontSize: '0.7rem', fontWeight: '800' }}>
-                    BẢN CẬP NHẬT GẦN NHẤT
-                  </span>
-                  <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#92400E' }}>
-                    🕒 {formatFullDateTimeVN(report.updatedAt)}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.82rem', color: '#78350F', marginTop: '0.45rem' }}>
-                  Báo cáo đã trải qua {report.editCount} lần chỉnh sửa số liệu.
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{
-          padding: '0.9rem 1.5rem',
-          backgroundColor: '#F8FAFC',
-          borderTop: '1px solid #E2E8F0',
-          display: 'flex',
-          justifyContent: 'flex-end',
-          flexShrink: 0
-        }}>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: '10px',
-              border: 'none',
-              backgroundColor: '#0F2C59',
-              color: '#FFFFFF',
-              fontWeight: '800',
-              fontSize: '0.82rem',
-              cursor: 'pointer'
-            }}
-          >
-            Đóng
-          </button>
-        </div>
+        </section>}
+        {selection.length > 0 && <div ref={resultRef}>{error ? <p className="submission-error" role="alert">{error}</p> : loaded ? <>
+          <p className="version-note">
+            {loaded.map((version, index) => <span key={version.id}>
+              {loaded.length === 2 && (index === 0 ? 'Bản đối chiếu · ' : 'Bản so sánh · ')}
+              <strong>{submissions.find(log => log.id === version.id)?.label}</strong> · {formatSubmissionTime(version.submittedAt)}
+            </span>)}
+          </p>
+          <VersionContents reports={loaded} />
+        </> : <p role="status" className="version-note">Đang tải nội dung lượt nộp…</p>}</div>}
+        {(report.createdAt || oldLogs.length > 0) && <details className="version-log">
+          <summary>Nhật ký bản ghi</summary>
+          {report.createdAt && <p><time dateTime={report.createdAt}>{formatSubmissionTime(report.createdAt)}</time> · Tạo bản ghi</p>}
+          {oldLogs.map(log => <p key={log.id}><time dateTime={log.createdAt}>{formatSubmissionTime(log.createdAt)}</time> · {log.changesSummary || 'Thao tác trên báo cáo'}</p>)}
+        </details>}
       </div>
-    </div>
+    </Modal>
   );
-};
-
-export default ReportRevisionHistoryModal;
+}

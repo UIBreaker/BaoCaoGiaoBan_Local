@@ -126,6 +126,17 @@ const ensureSchema = async (connOrPool) => {
     `;
 
     await connection.query(createAuditSql);
+    for (const sql of [
+      "ALTER TABLE report_audit_logs ADD COLUMN submission_kind ENUM('initial', 'revision') DEFAULT NULL",
+      'ALTER TABLE report_audit_logs ADD COLUMN report_snapshot LONGBLOB NULL',
+      'ALTER TABLE report_audit_logs ADD INDEX idx_report_submission (report_id, submission_kind)'
+    ]) {
+      try {
+        await connection.query(sql);
+      } catch (error) {
+        if (!['ER_DUP_FIELDNAME', 'ER_DUP_KEYNAME'].includes(error.code)) throw error;
+      }
+    }
 
     
     // 3. Dynamic Custom Forms Table

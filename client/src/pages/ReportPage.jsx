@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
@@ -107,7 +107,7 @@ const extractCleanStaffName = (inputVal, allStaff = []) => {
 
   // Khớp trực tiếp với danh sách nhân sự nếu có tên trong database
   const found = allStaff.find(s => 
-    trimmed.includes(s.full_name) || s.full_name.toLowerCase() === trimmed.toLowerCase()
+    s.full_name.toLowerCase() === trimmed.toLowerCase()
   );
   if (found) return found.full_name;
 
@@ -116,106 +116,36 @@ const extractCleanStaffName = (inputVal, allStaff = []) => {
   return simple || trimmed;
 };
 
-// Confetti Particle Effect Component
-const ConfettiCanvas = () => {
-  const canvasRef = useRef(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    let animationFrameId;
-
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-
-    const colors = ['#2563EB', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#06B6D4', '#EC4899'];
-    const particles = [];
-    const particleCount = 120;
-
-    for (let i = 0; i < particleCount; i++) {
-      particles.push({
-        x: canvas.width / 2 + (Math.random() - 0.5) * 200,
-        y: canvas.height / 3 + (Math.random() - 0.5) * 100,
-        w: Math.random() * 10 + 6,
-        h: Math.random() * 6 + 4,
-        color: colors[Math.floor(Math.random() * colors.length)],
-        vx: (Math.random() - 0.5) * 14,
-        vy: Math.random() * -12 - 4,
-        gravity: 0.28,
-        rotation: Math.random() * 360,
-        rotationSpeed: (Math.random() - 0.5) * 10,
-        opacity: 1
-      });
-    }
-
-    let startTime = Date.now();
-    const render = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const elapsed = Date.now() - startTime;
-
-      particles.forEach((p) => {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += p.gravity;
-        p.rotation += p.rotationSpeed;
-        if (elapsed > 2000) {
-          p.opacity = Math.max(0, p.opacity - 0.015);
-        }
-
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate((p.rotation * Math.PI) / 180);
-        ctx.globalAlpha = p.opacity;
-        ctx.fillStyle = p.color;
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-        ctx.restore();
-      });
-
-      if (elapsed < 4500) {
-        animationFrameId = requestAnimationFrame(render);
-      }
-    };
-
-    render();
-
-    const handleResize = () => {
-      if (!canvas) return;
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    };
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        width: '100vw',
-        height: '100vh',
-        pointerEvents: 'none',
-        zIndex: 9999
-      }}
-    />
-  );
+const splitStaffNames = value => {
+  const names = value?.split(',').map(name => name.trim()).filter(Boolean);
+  return names?.length ? names : [''];
 };
+
+function readSavedJson(value, fallback) {
+  try {
+    return (typeof value === 'string' ? JSON.parse(value) : value) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readSavedCases(value, prefix) {
+  const cases = readSavedJson(value, []);
+  return Array.isArray(cases) ? cases.map((item, index) => ({
+    ...item,
+    _id: item._id || (item.id ? String(item.id) : prefix + '_' + index)
+  })) : [];
+}
 
 const ReportPage = () => {
   const { user, logout } = useContext(AuthContext);
   const navigate = useNavigate();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [submissionTimestamp, setSubmissionTimestamp] = useState('');
+  const submittingRequest = useRef(false);
+  const [receipt, setReceipt] = useState(null);
   const [submitError, setSubmitError] = useState('');
+  const [submitConflict, setSubmitConflict] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
   // Danh sách nhân sự của khoa
@@ -247,7 +177,9 @@ const ReportPage = () => {
   const [deathCases, setDeathCases] = useState([]);
   const [criticalCases, setCriticalCases] = useState([]);
   const [loadingExistingReport, setLoadingExistingReport] = useState(false);
-  const [existingReportLoaded, setExistingReportLoaded] = useState(false);
+  const [loadedReport, setLoadedReport] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reloadCount, setReloadCount] = useState(0);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [lockInfo, setLockInfo] = useState({ lockedAt: null, lockedBy: null });
@@ -275,116 +207,56 @@ const ReportPage = () => {
     fetchStaff();
   }, [user?.departmentCode]);
 
-  // Kiểm tra và tự động nạp báo cáo cũ của ngày được chọn
+  const applySavedReport = useCallback((report, department, reportDate) => {
+    const savedForm = readSavedJson(report?.report_data, {});
+    const overtime = readSavedJson(report?.overtime_staff, []);
+    const doctors = splitStaffNames(report?.doctor_name);
+    setHeaderData({
+      reportDate,
+      selectedDoctors: doctors,
+      selectedDoctor: doctors[0],
+      selectedNurses: splitStaffNames(report?.nurse_name),
+      overtimeStaff: Array.isArray(overtime) ? overtime : [],
+      room: report?.room || '',
+      shiftTime: report?.shift_time || ''
+    });
+    setFormData(savedForm);
+    setTransferCases(readSavedCases(report?.transferCases || report?.transfer_cases || savedForm.transferCases || savedForm.transfer_cases, 'tc'));
+    setSurgeryCases(readSavedCases(report?.surgeryCases || report?.surgery_cases || savedForm.surgeryCases || savedForm.surgery_cases, 'sc'));
+    setDeathCases(readSavedCases(report?.deathCases || report?.death_cases || savedForm.deathCases || savedForm.death_cases, 'dc'));
+    setCriticalCases(readSavedCases(report?.criticalCases || report?.critical_cases || savedForm.criticalCases || savedForm.critical_cases, 'cc'));
+    setLoadedReport({ department, reportDate, hasReport: Boolean(report), version: report?.version ?? null });
+    setIsLocked(Number(report?.is_locked) === 1);
+    setLockInfo({ lockedAt: report?.locked_at ?? null, lockedBy: report?.locked_by ?? null });
+  }, []);
+
+  // Load the selected date and keep its version with the fields being edited.
   useEffect(() => {
-    let isMounted = true;
-    const fetchExistingReport = async () => {
-      if (!user?.departmentCode || !headerData.reportDate) return;
-      setLoadingExistingReport(true);
-      try {
-        const res = await reportService.getReport(user.departmentCode, headerData.reportDate);
-        if (!isMounted) return;
+    const department = user?.departmentCode;
+    const reportDate = headerData.reportDate;
+    if (!department || !reportDate) return;
+    let active = true;
+    setLoadingExistingReport(true);
+    setLoadedReport(null);
+    setLoadError('');
+    setSubmitConflict(false);
+    setSubmitError('');
+    reportService.getReport(department, reportDate)
+      .then(response => {
+        if (active) applySavedReport(response.data, department, reportDate);
+      })
+      .catch(() => {
+        if (active) setLoadError('Chưa tải được báo cáo của ngày này.');
+      })
+      .finally(() => {
+        if (active) setLoadingExistingReport(false);
+      });
+    return () => { active = false; };
+  }, [applySavedReport, user?.departmentCode, headerData.reportDate, reloadCount]);
 
-        if (res && res.data) {
-          const report = res.data;
-          let parsedData = {};
-          if (report.report_data) {
-            try {
-              parsedData = typeof report.report_data === 'string' ? JSON.parse(report.report_data) : report.report_data;
-            } catch (e) {
-              parsedData = {};
-            }
-          }
-
-          let parsedOvertime = [];
-          if (report.overtime_staff) {
-            try {
-              parsedOvertime = typeof report.overtime_staff === 'string' ? JSON.parse(report.overtime_staff) : report.overtime_staff;
-            } catch (e) {
-              parsedOvertime = [];
-            }
-          }
-
-          const rawDocStr = report.doctor_name || '';
-          const loadedDocs = rawDocStr.includes(',') 
-            ? rawDocStr.split(',').map(s => s.trim()).filter(Boolean)
-            : (rawDocStr ? [rawDocStr] : ['']);
-
-          const rawNurseStr = report.nurse_name || '';
-          const loadedNurses = rawNurseStr.includes(',')
-            ? rawNurseStr.split(',').map(s => s.trim()).filter(Boolean)
-            : (rawNurseStr ? [rawNurseStr] : ['']);
-
-          setHeaderData(prev => ({
-            ...prev,
-            selectedDoctors: loadedDocs.length > 0 ? loadedDocs : [''],
-            selectedDoctor: loadedDocs[0] || '',
-            selectedNurses: loadedNurses.length > 0 ? loadedNurses : [''],
-            overtimeStaff: Array.isArray(parsedOvertime) ? parsedOvertime : [],
-            room: report.room || '',
-            shiftTime: report.shift_time || ''
-          }));
-
-          const safeCaseArray = (val) => {
-            if (Array.isArray(val)) return val;
-            if (typeof val === 'string') {
-              try {
-                const p = JSON.parse(val);
-                return Array.isArray(p) ? p : [];
-              } catch {
-                return [];
-              }
-            }
-            return [];
-          };
-
-          const normalizeCaseItem = (item, prefix, idx) => ({
-            ...item,
-            _id: item._id || (item.id ? String(item.id) : `${prefix}_${idx}_${Date.now()}`)
-          });
-
-          const rawTransfers = safeCaseArray(report.transferCases || report.transfer_cases || parsedData.transferCases || parsedData.transfer_cases).map((c, i) => normalizeCaseItem(c, 'tc', i));
-          const rawSurgeries = safeCaseArray(report.surgeryCases || report.surgery_cases || parsedData.surgeryCases || parsedData.surgery_cases).map((c, i) => normalizeCaseItem(c, 'sc', i));
-          const rawDeaths = safeCaseArray(report.deathCases || report.death_cases || parsedData.deathCases || parsedData.death_cases).map((c, i) => normalizeCaseItem(c, 'dc', i));
-          const rawCriticals = safeCaseArray(report.criticalCases || report.critical_cases || parsedData.criticalCases || parsedData.critical_cases).map((c, i) => normalizeCaseItem(c, 'cc', i));
-
-          setFormData(parsedData);
-          setTransferCases(rawTransfers);
-          setSurgeryCases(rawSurgeries);
-          setDeathCases(rawDeaths);
-          setCriticalCases(rawCriticals);
-          setExistingReportLoaded(true);
-          setIsLocked(Boolean(Number(report.is_locked) === 1));
-          setLockInfo({ lockedAt: report.locked_at, lockedBy: report.locked_by });
-        } else {
-          setExistingReportLoaded(false);
-          setIsLocked(false);
-          setLockInfo({ lockedAt: null, lockedBy: null });
-          setFormData({});
-          setTransferCases([]);
-          setSurgeryCases([]);
-          setDeathCases([]);
-          setCriticalCases([]);
-          setHeaderData(prev => ({
-            ...prev,
-            selectedDoctors: [''],
-            selectedDoctor: '',
-            selectedNurses: [''],
-            overtimeStaff: [],
-            room: '',
-            shiftTime: ''
-          }));
-        }
-      } catch (err) {
-        console.error('Lỗi khi kiểm tra báo cáo cũ:', err);
-      } finally {
-        if (isMounted) setLoadingExistingReport(false);
-      }
-    };
-
-    fetchExistingReport();
-    return () => { isMounted = false; };
-  }, [user?.departmentCode, headerData.reportDate]);
+  const reportReady = loadedReport?.reportDate === headerData.reportDate &&
+    loadedReport.department === user?.departmentCode && !loadingExistingReport;
+  const existingReportLoaded = reportReady && loadedReport.hasReport;
 
   // Tính toán tên bác sĩ và điều dưỡng thực tế (chuẩn hóa tên sạch)
   const cleanDoctorNames = (headerData.selectedDoctors || [headerData.selectedDoctor || ''])
@@ -404,9 +276,15 @@ const ReportPage = () => {
   };
 
   const handleNext = () => {
-    if (cleanDoctorNames.length > 0) {
+    if (reportReady && cleanDoctorNames.length > 0) {
       goToStep(2);
     }
+  };
+
+  const reloadSelectedReport = () => {
+    setShowConfirm(false);
+    goToStep(1);
+    setReloadCount(count => count + 1);
   };
 
   // Thêm dòng Bác sĩ trực
@@ -490,6 +368,8 @@ const ReportPage = () => {
   };
 
   const handleSubmit = async () => {
+    if (submittingRequest.current || !reportReady || isLocked || submitConflict) return;
+    submittingRequest.current = true;
     setSubmitting(true);
     setSubmitError('');
 
@@ -502,9 +382,10 @@ const ReportPage = () => {
       .filter(item => item.staffName || item.time);
 
     try {
-      await reportService.createOrUpdateReport({
+      const { data } = await reportService.createOrUpdateReport({
         departmentCode: user.departmentCode,
         reportDate: headerData.reportDate,
+        expectedVersion: loadedReport.version,
         doctorName: finalDoctorNameStr || cleanDoctorName,
         nurseName: finalNurseNameStr || null,
         overtimeStaff: formattedOvertime.length > 0 ? formattedOvertime : null,
@@ -516,15 +397,16 @@ const ReportPage = () => {
         deathCases: deathCases,
         criticalCases: criticalCases
       });
-      const now = new Date();
-      const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')} - ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getFullYear()}`;
-      setSubmissionTimestamp(timeStr);
-      setSubmitted(true);
+      applySavedReport(data.report, user.departmentCode, data.report.report_date);
+      setReceipt({ ...data.receipt, doctorName: data.report.doctor_name, nurseName: data.report.nurse_name });
       setShowConfirm(false);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
     } catch (err) {
       setSubmitError(err.response?.data?.error || 'Gửi báo cáo thất bại. Vui lòng thử lại.');
+      setSubmitConflict(err.response?.status === 409);
+      if (err.response?.data?.isLocked) setIsLocked(true);
     } finally {
+      submittingRequest.current = false;
       setSubmitting(false);
     }
   };
@@ -539,40 +421,23 @@ const ReportPage = () => {
   // ==========================================
   // SUCCESS SCREEN (NỘP BÁO CÁO THÀNH CÔNG - HỘI TỤ DỮ LIỆU ĐẨY LÊN CỔNG GIAO BAN)
   // ==========================================
-  if (submitted) {
+  if (receipt) {
     return (
       <div style={{ width: '100%' }}>
         <ReportSuccessHub
           departmentName={user?.departmentName || ''}
-          departmentCode={user?.departmentCode || ''}
           reportDate={headerData.reportDate}
-          doctorName={finalDoctorNameStr || cleanDoctorName}
-          nurseName={finalNurseNameStr}
-          overtimeStaff={headerData.overtimeStaff || []}
-          submissionTimestamp={submissionTimestamp}
+          doctorName={receipt.doctorName}
+          nurseName={receipt.nurseName}
+          receipt={receipt}
           transferCases={transferCases}
           surgeryCases={surgeryCases}
           deathCases={deathCases}
           criticalCases={criticalCases}
-          formData={formData}
           onExportPdf={() => setShowPdfModal(true)}
-          onCreateNew={() => { 
-            setSubmitted(false); 
-            setStep(1); 
-            setFormData({}); 
-            setTransferCases([]); 
-            setSurgeryCases([]);
-            setDeathCases([]);
-            setCriticalCases([]);
-            setHeaderData({
-              ...headerData, 
-              selectedDoctors: [''],
-              selectedDoctor: '', 
-              selectedNurses: [''], 
-              overtimeStaff: [], 
-              room: '', 
-              shiftTime: ''
-            }); 
+          onEdit={() => {
+            setReceipt(null);
+            goToStep(2);
           }}
           onLogout={logout}
         />
@@ -583,8 +448,8 @@ const ReportPage = () => {
             reportDate={headerData.reportDate}
             departmentName={user?.departmentName || ''}
             departmentCode={user?.departmentCode || ''}
-            doctorName={finalDoctorNameStr || cleanDoctorName}
-            nurseName={finalNurseNameStr}
+            doctorName={receipt.doctorName}
+            nurseName={receipt.nurseName}
             overtimeStaff={headerData.overtimeStaff || []}
             room={headerData.room || ''}
             shiftTime={headerData.shiftTime || ''}
@@ -979,7 +844,12 @@ const ReportPage = () => {
           
           {/* Status Notice of Selected Date */}
           <div style={{ marginBottom: '1.75rem' }}>
-            {loadingExistingReport ? (
+            {loadError ? (
+              <div role="alert">
+                <p>{loadError}</p>
+                <Button variant="secondary" onClick={() => setReloadCount(count => count + 1)}>Thử tải lại</Button>
+              </div>
+            ) : !reportReady ? (
               <div style={{
                 backgroundColor: '#EFF6FF',
                 border: '1.5px solid #BFDBFE',
@@ -1417,7 +1287,7 @@ const ReportPage = () => {
             <button 
               type="button"
               onClick={handleNext}
-              disabled={cleanDoctorNames.length === 0}
+              disabled={!reportReady || cleanDoctorNames.length === 0}
               style={{
                 background: cleanDoctorNames.length === 0 
                   ? '#CBD5E1' 
@@ -1601,7 +1471,11 @@ const ReportPage = () => {
                 <FaExclamationCircle style={{ fontSize: '1.2rem' }} />
                 <span>{submitError}</span>
               </div>
-              <button type="button" onClick={() => setSubmitError('')} style={{ background: 'none', border: 'none', color: '#991B1B', cursor: 'pointer', fontWeight: 'bold', fontSize: '1.1rem' }}>✕</button>
+              {submitConflict ? (
+                <Button variant="secondary" onClick={reloadSelectedReport}>Tải lại báo cáo ngày này</Button>
+              ) : (
+                <button type="button" aria-label="Đóng thông báo" onClick={() => setSubmitError('')} style={{ background: 'none', border: 'none', color: '#991B1B', cursor: 'pointer', fontWeight: 'bold', fontSize: '1.1rem' }}>✕</button>
+              )}
             </div>
           )}
 
@@ -1661,6 +1535,7 @@ const ReportPage = () => {
             {/* Main Submit Button with Aerodynamic Paper Plane Flight Physics */}
             <SubmitReportButton
               onClick={() => setShowConfirm(true)}
+              disabled={!reportReady || submitConflict}
               isLocked={isLocked}
               isSubmitting={submitting}
               text="NỘP BÁO CÁO GIAO BAN NGAY"
@@ -1671,7 +1546,7 @@ const ReportPage = () => {
           {/* Confirm Submission Modal */}
           <Modal
             isOpen={showConfirm}
-            onClose={() => setShowConfirm(false)}
+            onClose={() => { if (!submitting) setShowConfirm(false); }}
             title="Xác Nhận Nộp Báo Cáo Giao Ban"
             description={`Khoa: ${user?.departmentName} • Ngày báo cáo: ${formatDateDDMMYYYY(headerData.reportDate)}`}
             footer={(
@@ -1679,13 +1554,17 @@ const ReportPage = () => {
                 <Button variant="secondary" onClick={() => setShowConfirm(false)} disabled={submitting}>
                   Hủy Bỏ
                 </Button>
-                <Button variant="success" loading={submitting} onClick={handleSubmit}>
+                <Button variant="success" loading={submitting} disabled={!reportReady || isLocked || submitConflict} onClick={handleSubmit}>
                   ✅ Đồng Ý & Nộp Báo Cáo
                 </Button>
               </>
             )}
           >
             <div style={{ fontSize: '0.94rem', color: '#334155', lineHeight: '1.6' }}>
+              {submitError && <p role="alert" style={{ color: '#B91C1C' }}>{submitError}</p>}
+              {submitConflict && (
+                <Button variant="secondary" onClick={reloadSelectedReport}>Tải lại báo cáo ngày này</Button>
+              )}
               <p style={{ margin: '0 0 0.85rem' }}>
                 Báo cáo của khoa sẽ được lưu vào hệ thống dữ liệu toàn viện và đưa vào <strong>Trình Chiếu Giao Ban Sáng</strong> phục vụ Ban Giám Đốc.
               </p>

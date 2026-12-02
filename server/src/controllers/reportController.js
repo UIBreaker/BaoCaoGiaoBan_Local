@@ -1,4 +1,6 @@
 const pool = require('../config/db');
+const { promisify } = require('node:util');
+const compressSnapshot = promisify(require('node:zlib').gzip);
 
 const safeVal = (v) => (v === undefined || v === null || v === '' ? null : v);
 const safeJson = (v) => (v ? JSON.stringify(v) : null);
@@ -35,6 +37,44 @@ const isReportLocked = (report) => {
   return Number(report.is_locked) === 1;
 };
 
+async function readSubmissionHistory(connection, reportId) {
+  const [[history]] = await connection.execute(
+    `SELECT CAST(MAX(id) AS CHAR) AS auditId,
+       COALESCE(SUM(submission_kind = 'revision'), 0) AS revisionCount,
+       COALESCE(MAX(submission_kind = 'initial'), 0) AS hasInitial
+     FROM report_audit_logs WHERE report_id = ?`,
+    [reportId]
+  );
+  return { auditId: history.auditId, revisionCount: Number(history.revisionCount), hasInitial: Number(history.hasInitial) === 1 };
+}
+
+const versionOf = (report, auditId) => report ? {
+  id: report.id,
+  auditId,
+  updatedAt: report.updated_at instanceof Date ? report.updated_at.toISOString() : report.updated_at
+} : null;
+
+const caseTables = {
+  transferCases: 'transfer_cases',
+  surgeryCases: 'surgery_cases',
+  deathCases: 'death_cases',
+  criticalCases: 'critical_cases'
+};
+
+async function readReportSnapshot(connection, report, auditId) {
+  const snapshot = {
+    ...report,
+    is_locked: Number(report.is_locked) === 1 ? 1 : 0,
+    isLocked: Number(report.is_locked) === 1,
+    version: versionOf(report, auditId)
+  };
+  for (const [field, table] of Object.entries(caseTables)) {
+    const [rows] = await connection.query('SELECT * FROM ?? WHERE report_id = ? ORDER BY id ASC', [table, report.id]);
+    snapshot[field] = rows.map(parseCaseImages);
+  }
+  return snapshot;
+}
+
 const createOrUpdateReport = async (req, res, next) => {
   if (req.user.role !== 'admin' && req.body.departmentCode !== req.user.departmentCode) {
     return res.status(403).json({ success: false, error: 'Không thể lưu báo cáo của khoa khác.' });
@@ -54,7 +94,8 @@ const createOrUpdateReport = async (req, res, next) => {
       room,
       shiftTime,
       reportData,
-      status,
+      status = 'submitted',
+      expectedVersion,
       transferCases,
       surgeryCases,
       deathCases,
@@ -63,7 +104,7 @@ const createOrUpdateReport = async (req, res, next) => {
 
     // Check if report exists
     const [existing] = await connection.execute(
-      'SELECT id, is_locked, report_date FROM reports WHERE department_code = ? AND report_date = ? FOR UPDATE',
+      'SELECT id, is_locked, status, updated_at FROM reports WHERE department_code = ? AND report_date = ? FOR UPDATE',
       [departmentCode, reportDate]
     );
 
@@ -76,6 +117,25 @@ const createOrUpdateReport = async (req, res, next) => {
         isLocked: true
       });
     }
+
+    const saved = existing[0];
+    const history = saved ? await readSubmissionHistory(connection, saved.id)
+      : { auditId: null, revisionCount: 0, hasInitial: false };
+    const version = versionOf(saved, history.auditId);
+    if (expectedVersion !== undefined && (
+      (expectedVersion === null) !== (version === null) ||
+      (version && (expectedVersion?.id !== version.id || expectedVersion?.auditId !== version.auditId ||
+        expectedVersion?.updatedAt !== version.updatedAt))
+    )) {
+      await connection.rollback();
+      return res.status(409).json({
+        success: false,
+        error: 'Báo cáo đã thay đổi trên máy chủ. Hãy tải lại bản mới nhất trước khi nộp.'
+      });
+    }
+    const reportStatus = status || 'submitted';
+    const hasPriorSubmission = saved?.status === 'submitted' || history.hasInitial || history.revisionCount > 0;
+    const submissionKind = reportStatus === 'submitted' ? (hasPriorSubmission ? 'revision' : 'initial') : null;
 
     let reportId;
     if (existing.length > 0) {
@@ -91,7 +151,7 @@ const createOrUpdateReport = async (req, res, next) => {
           safeVal(room),
           safeVal(shiftTime),
           JSON.stringify(reportData || {}),
-          status || 'submitted',
+          reportStatus,
           reportId
         ]
       );
@@ -114,7 +174,7 @@ const createOrUpdateReport = async (req, res, next) => {
           safeVal(room),
           safeVal(shiftTime),
           JSON.stringify(reportData || {}),
-          status || 'submitted'
+          reportStatus
         ]
       );
       reportId = result.insertId;
@@ -123,26 +183,25 @@ const createOrUpdateReport = async (req, res, next) => {
     // Insert new transfer cases
     if (transferCases && Array.isArray(transferCases) && transferCases.length > 0) {
       for (const tc of transferCases) {
-        const patientName = safeVal(tc.patientName || tc.patient_name);
-        if (patientName || tc.admissionTime || tc.diagnosis) {
+        const values = [
+          safeVal(tc.patientName || tc.patient_name),
+          safeVal(tc.age),
+          safeVal(tc.address),
+          safeVal(tc.admissionTime || tc.admission_time),
+          safeVal(tc.reason),
+          safeVal(tc.clinicalSymptoms || tc.clinical_symptoms),
+          safeVal(tc.clinicalTests || tc.clinical_tests),
+          safeVal(tc.diagnosis),
+          safeVal(tc.initialTreatment || tc.initial_treatment),
+          safeVal(tc.progressNotes || tc.progress_notes),
+          safeImages(tc.images || tc.image_url || tc.imageUrl)
+        ];
+        if (tc.id || values.some(value => value !== null)) {
           await connection.execute(
             `INSERT INTO transfer_cases 
              (report_id, patient_name, age, address, admission_time, reason, clinical_symptoms, clinical_tests, diagnosis, initial_treatment, progress_notes, images)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              reportId,
-              patientName,
-              safeVal(tc.age),
-              safeVal(tc.address),
-              safeVal(tc.admissionTime || tc.admission_time),
-              safeVal(tc.reason),
-              safeVal(tc.clinicalSymptoms || tc.clinical_symptoms),
-              safeVal(tc.clinicalTests || tc.clinical_tests),
-              safeVal(tc.diagnosis),
-              safeVal(tc.initialTreatment || tc.initial_treatment),
-              safeVal(tc.progressNotes || tc.progress_notes),
-              safeImages(tc.images || tc.image_url || tc.imageUrl)
-            ]
+            [reportId, ...values]
           );
         }
       }
@@ -151,27 +210,26 @@ const createOrUpdateReport = async (req, res, next) => {
     // Insert new surgery cases (Bệnh mổ)
     if (surgeryCases && Array.isArray(surgeryCases) && surgeryCases.length > 0) {
       for (const sc of surgeryCases) {
-        const patientName = safeVal(sc.patientName || sc.patient_name);
-        if (patientName || sc.admissionTime || sc.preoperativeDiagnosis || sc.preoperative_diagnosis) {
+        const values = [
+          safeVal(sc.patientName || sc.patient_name),
+          safeVal(sc.birthYear || sc.birth_year || sc.age),
+          safeVal(sc.address),
+          safeVal(sc.admissionTime || sc.admission_time),
+          safeVal(sc.reason),
+          safeVal(sc.clinicalSymptoms || sc.clinical_symptoms),
+          safeVal(sc.clinicalTests || sc.clinical_tests),
+          safeVal(sc.preoperativeDiagnosis || sc.preoperative_diagnosis),
+          safeVal(sc.consultationOrder || sc.consultation_order),
+          safeVal(sc.postoperativeDiagnosis || sc.postoperative_diagnosis),
+          safeVal(sc.currentStatus || sc.current_status),
+          safeImages(sc.images || sc.image_url || sc.imageUrl)
+        ];
+        if (sc.id || values.some(value => value !== null)) {
           await connection.execute(
             `INSERT INTO surgery_cases 
              (report_id, patient_name, birth_year, address, admission_time, reason, clinical_symptoms, clinical_tests, preoperative_diagnosis, consultation_order, postoperative_diagnosis, current_status, images)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              reportId,
-              patientName,
-              safeVal(sc.birthYear || sc.birth_year || sc.age),
-              safeVal(sc.address),
-              safeVal(sc.admissionTime || sc.admission_time),
-              safeVal(sc.reason),
-              safeVal(sc.clinicalSymptoms || sc.clinical_symptoms),
-              safeVal(sc.clinicalTests || sc.clinical_tests),
-              safeVal(sc.preoperativeDiagnosis || sc.preoperative_diagnosis),
-              safeVal(sc.consultationOrder || sc.consultation_order),
-              safeVal(sc.postoperativeDiagnosis || sc.postoperative_diagnosis),
-              safeVal(sc.currentStatus || sc.current_status),
-              safeImages(sc.images || sc.image_url || sc.imageUrl)
-            ]
+            [reportId, ...values]
           );
         }
       }
@@ -180,28 +238,27 @@ const createOrUpdateReport = async (req, res, next) => {
     // Insert new death cases (Bệnh tử vong)
     if (deathCases && Array.isArray(deathCases) && deathCases.length > 0) {
       for (const dc of deathCases) {
-        const patientName = safeVal(dc.patientName || dc.patient_name);
-        if (patientName || dc.admissionTime || dc.diagnosis) {
+        const values = [
+          safeVal(dc.patientName || dc.patient_name),
+          safeVal(dc.age),
+          safeVal(dc.address),
+          safeVal(dc.admissionTime || dc.admission_time),
+          safeVal(dc.reason),
+          safeVal(dc.admissionStatus || dc.admission_status),
+          safeVal(dc.clinicalSymptoms || dc.clinical_symptoms),
+          safeVal(dc.medicalHistory || dc.medical_history),
+          safeVal(dc.clinicalTests || dc.clinical_tests),
+          safeVal(dc.diagnosis),
+          safeVal(dc.emergencyTreatment || dc.emergency_treatment),
+          safeVal(dc.finalOutcome || dc.final_outcome),
+          safeImages(dc.images || dc.image_url || dc.imageUrl)
+        ];
+        if (dc.id || values.some(value => value !== null)) {
           await connection.execute(
             `INSERT INTO death_cases 
              (report_id, patient_name, age, address, admission_time, reason, admission_status, clinical_symptoms, medical_history, clinical_tests, diagnosis, emergency_treatment, final_outcome, images)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              reportId,
-              patientName,
-              safeVal(dc.age),
-              safeVal(dc.address),
-              safeVal(dc.admissionTime || dc.admission_time),
-              safeVal(dc.reason),
-              safeVal(dc.admissionStatus || dc.admission_status),
-              safeVal(dc.clinicalSymptoms || dc.clinical_symptoms),
-              safeVal(dc.medicalHistory || dc.medical_history),
-              safeVal(dc.clinicalTests || dc.clinical_tests),
-              safeVal(dc.diagnosis),
-              safeVal(dc.emergencyTreatment || dc.emergency_treatment),
-              safeVal(dc.finalOutcome || dc.final_outcome),
-              safeImages(dc.images || dc.image_url || dc.imageUrl)
-            ]
+            [reportId, ...values]
           );
         }
       }
@@ -210,59 +267,68 @@ const createOrUpdateReport = async (req, res, next) => {
     // Insert new critical cases (Bệnh nặng theo dõi)
     if (criticalCases && Array.isArray(criticalCases) && criticalCases.length > 0) {
       for (const cc of criticalCases) {
-        const patientName = safeVal(cc.patientName || cc.patient_name);
-        if (patientName || cc.admissionTime || cc.diagnosis || cc.conditionSummary || cc.condition_summary) {
+        const values = [
+          safeVal(cc.patientName || cc.patient_name),
+          safeVal(cc.age),
+          safeVal(cc.address),
+          safeVal(cc.admissionTime || cc.admission_time),
+          safeVal(cc.medicalHistory || cc.medical_history),
+          safeVal(cc.clinicalSymptoms || cc.clinical_symptoms),
+          safeVal(cc.clinicalTests || cc.clinical_tests),
+          safeVal(cc.diagnosis),
+          safeVal(cc.conditionSummary || cc.condition_summary),
+          safeVal(cc.treatment),
+          safeVal(cc.notes),
+          safeImages(cc.images || cc.image_url || cc.imageUrl)
+        ];
+        if (cc.id || values.some(value => value !== null && value !== 'Bàn giao tua sau theo dõi tiếp')) {
           await connection.execute(
             `INSERT INTO critical_cases 
              (report_id, patient_name, age, address, admission_time, medical_history, clinical_symptoms, clinical_tests, diagnosis, condition_summary, treatment, notes, images)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              reportId,
-              patientName,
-              safeVal(cc.age),
-              safeVal(cc.address),
-              safeVal(cc.admissionTime || cc.admission_time),
-              safeVal(cc.medicalHistory || cc.medical_history),
-              safeVal(cc.clinicalSymptoms || cc.clinical_symptoms),
-              safeVal(cc.clinicalTests || cc.clinical_tests),
-              safeVal(cc.diagnosis),
-              safeVal(cc.conditionSummary || cc.condition_summary),
-              safeVal(cc.treatment),
-              safeVal(cc.notes || 'Bàn giao tua sau theo dõi tiếp'),
-              safeImages(cc.images || cc.image_url || cc.imageUrl)
-            ]
+            [reportId, ...values]
           );
         }
       }
     }
 
-    // Medical Compliance Audit Log Recording
-    try {
-      const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || null;
-      const actionType = existing.length > 0 ? 'UPDATE' : 'CREATE';
-      const changesSummary = `${actionType === 'CREATE' ? 'Nộp báo cáo lần đầu' : 'Cập nhật chỉnh sửa báo cáo'} bởi BS. ${doctorName || 'N/A'}, ĐD. ${nurseName || 'N/A'}`;
-
-      await connection.execute(
-        `INSERT INTO report_audit_logs 
-         (report_id, department_code, report_date, action_type, doctor_name, nurse_name, ip_address, changes_summary)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          reportId,
-          departmentCode,
-          reportDate,
-          actionType,
-          safeVal(doctorName),
-          safeVal(nurseName),
-          safeVal(clientIp),
-          changesSummary
-        ]
-      );
-    } catch (auditErr) {
-      console.warn('Audit log write warning:', auditErr.message);
+    const clientIp = req.socket?.remoteAddress?.slice(0, 45);
+    const actionType = saved ? 'UPDATE' : 'CREATE';
+    const description = submissionKind === 'initial' ? 'Nộp báo cáo lần đầu'
+      : submissionKind === 'revision' ? 'Cập nhật chỉnh sửa báo cáo' : 'Lưu bản nháp';
+    let snapshot;
+    if (submissionKind || expectedVersion !== undefined) {
+      const [[report]] = await connection.execute('SELECT * FROM reports WHERE id = ?', [reportId]);
+      snapshot = await readReportSnapshot(connection, report, null);
     }
-
+    const storedSnapshot = submissionKind ? await compressSnapshot(JSON.stringify(snapshot)) : null;
+    const [audit] = await connection.execute(
+      `INSERT INTO report_audit_logs
+       (report_id, department_code, report_date, action_type, doctor_name, nurse_name, ip_address, changes_summary, submission_kind, report_snapshot)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [reportId, departmentCode, reportDate, actionType, safeVal(String(doctorName ?? '').slice(0, 150)),
+        safeVal(String(nurseName ?? '').slice(0, 150)), safeVal(clientIp),
+        `${description} bởi BS. ${doctorName || 'N/A'}, ĐD. ${nurseName || 'N/A'}`, submissionKind, storedSnapshot]
+    );
+    const data = { id: reportId };
+    const auditId = String(audit.insertId);
+    if (expectedVersion !== undefined) {
+      snapshot.version.auditId = auditId;
+      data.report = snapshot;
+    }
+    if (submissionKind) {
+      const [[{ submittedEpoch }]] = await connection.execute(
+        'SELECT UNIX_TIMESTAMP(created_at) AS submittedEpoch FROM report_audit_logs WHERE id = ?', [auditId]
+      );
+      data.receipt = {
+        id: auditId,
+        submittedAt: new Date(Number(submittedEpoch) * 1000).toISOString(),
+        revisionCount: history.revisionCount + Number(submissionKind === 'revision'),
+        hasCompleteHistory: history.hasInitial || submissionKind === 'initial'
+      };
+    }
     await connection.commit();
-    res.json({ success: true, data: { id: reportId } });
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
     await connection.rollback();
     next(error);
@@ -272,6 +338,7 @@ const createOrUpdateReport = async (req, res, next) => {
 };
 
 const getReport = async (req, res, next) => {
+  let connection;
   try {
     const { departmentCode, date } = req.params;
     
@@ -280,48 +347,25 @@ const getReport = async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
-    const [reports] = await pool.execute(
+    connection = await pool.getConnection();
+    await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    const [[report]] = await connection.execute(
       'SELECT * FROM reports WHERE department_code = ? AND report_date = ?',
       [departmentCode, date]
     );
 
-    if (reports.length === 0) {
-      return res.json({ success: true, data: null });
+    let data = null;
+    if (report) {
+      const history = await readSubmissionHistory(connection, report.id);
+      data = await readReportSnapshot(connection, report, history.auditId);
     }
-
-    const report = reports[0];
-    const isLocked = Number(report.is_locked) === 1;
-    const [transferCases] = await pool.execute(
-      'SELECT * FROM transfer_cases WHERE report_id = ? ORDER BY id ASC',
-      [report.id]
-    );
-    const [surgeryCases] = await pool.execute(
-      'SELECT * FROM surgery_cases WHERE report_id = ? ORDER BY id ASC',
-      [report.id]
-    );
-    const [deathCases] = await pool.execute(
-      'SELECT * FROM death_cases WHERE report_id = ? ORDER BY id ASC',
-      [report.id]
-    );
-    const [criticalCases] = await pool.execute(
-      'SELECT * FROM critical_cases WHERE report_id = ? ORDER BY id ASC',
-      [report.id]
-    );
-
-    res.json({
-      success: true,
-      data: {
-        ...report,
-        is_locked: report.is_locked ? 1 : 0,
-        isLocked: isLocked,
-        transferCases: (transferCases || []).map(parseCaseImages),
-        surgeryCases: (surgeryCases || []).map(parseCaseImages),
-        deathCases: (deathCases || []).map(parseCaseImages),
-        criticalCases: (criticalCases || []).map(parseCaseImages)
-      }
-    });
+    await connection.commit();
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
+    if (connection) await connection.rollback();
     next(error);
+  } finally {
+    connection?.release();
   }
 };
 

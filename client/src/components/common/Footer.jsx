@@ -5,7 +5,6 @@ import {
   FaExternalLinkAlt, 
   FaFileExcel, 
   FaFilePdf, 
-  FaDatabase, 
   FaCheckCircle,
   FaServer,
   FaShieldAlt
@@ -17,8 +16,6 @@ import {
   SiNodedotjs, 
   SiExpress, 
   SiMysql, 
-  SiCloudinary, 
-  SiVercel, 
   SiJsonwebtokens 
 } from 'react-icons/si';
 import { APP_VERSION_TAG } from '../../config/version';
@@ -65,36 +62,12 @@ const TECH_STACK = [
     border: '#E2E8F0'
   },
   {
-    name: 'MySQL 8.4',
-    role: 'Relational DB',
+    name: 'MySQL Local',
+    role: 'MySQL 8.4 nội bộ',
     icon: SiMysql,
     color: '#00758F',
     bg: '#F0F9FF',
     border: '#BAE6FD'
-  },
-  {
-    name: 'Aiven Cloud',
-    role: 'Managed DB SSL',
-    icon: FaDatabase,
-    color: '#FF3554',
-    bg: '#FFF1F2',
-    border: '#FECDD3'
-  },
-  {
-    name: 'Cloudinary',
-    role: 'Medical Image CDN',
-    icon: SiCloudinary,
-    color: '#3448C5',
-    bg: '#EEF2FF',
-    border: '#C7D2FE'
-  },
-  {
-    name: 'Vercel',
-    role: 'Edge Serverless',
-    icon: SiVercel,
-    color: '#000000',
-    bg: '#F8FAFC',
-    border: '#E2E8F0'
   },
   {
     name: 'JWT Auth',
@@ -336,7 +309,7 @@ const Footer = () => {
             <span>Hỗ trợ: <strong>0916.337.266</strong></span>
           </a>
 
-          {/* Cloud SSL Status Badge */}
+          {/* Local database badge */}
           <span
             style={{
               display: 'inline-flex',
@@ -352,7 +325,7 @@ const Footer = () => {
             }}
           >
             <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#16A34A', display: 'inline-block', boxShadow: '0 0 6px #16A34A' }} />
-            Aiven Cloud MySQL SSL • Vercel Edge
+            MySQL Local • Máy chủ nội bộ
           </span>
         </div>
 

@@ -68,6 +68,12 @@ const ensureSchema = async (connOrPool) => {
       'ALTER TABLE critical_cases ADD CONSTRAINT fk_critical_cases_report FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE',
       // User Profile & Medical Credentials Columns
       'ALTER TABLE users ADD COLUMN full_name VARCHAR(150) DEFAULT NULL',
+      'ALTER TABLE users ADD COLUMN reset_requested TINYINT(1) NOT NULL DEFAULT 0',
+      'ALTER TABLE users ADD COLUMN reset_requested_at TIMESTAMP NULL DEFAULT NULL',
+      "ALTER TABLE users ADD COLUMN status ENUM('active', 'suspended') NOT NULL DEFAULT 'active'",
+      'ALTER TABLE users ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0',
+      'ALTER TABLE users ADD COLUMN auth_version INT UNSIGNED NOT NULL DEFAULT 0',
+      'ALTER TABLE users ADD COLUMN deleted_at TIMESTAMP NULL DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN avatar_url LONGTEXT DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN phone VARCHAR(50) DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN email VARCHAR(150) DEFAULT NULL',
@@ -76,6 +82,9 @@ const ensureSchema = async (connOrPool) => {
       'ALTER TABLE users ADD COLUMN signature_url LONGTEXT DEFAULT NULL',
       'ALTER TABLE users ADD COLUMN bio TEXT DEFAULT NULL',
       'ALTER TABLE system_users ADD COLUMN avatar_url LONGTEXT DEFAULT NULL',
+      'ALTER TABLE system_users ADD COLUMN auth_version INT UNSIGNED NOT NULL DEFAULT 0',
+      'ALTER TABLE system_users ADD COLUMN deleted_at TIMESTAMP NULL DEFAULT NULL',
+      "ALTER TABLE system_users ADD COLUMN status_before_lock ENUM('active', 'pending', 'rejected') DEFAULT NULL",
       'ALTER TABLE system_users ADD COLUMN phone VARCHAR(50) DEFAULT NULL',
       'ALTER TABLE system_users ADD COLUMN email VARCHAR(150) DEFAULT NULL',
       'ALTER TABLE system_users ADD COLUMN certificate VARCHAR(100) DEFAULT NULL',
@@ -117,6 +126,17 @@ const ensureSchema = async (connOrPool) => {
     `;
 
     await connection.query(createAuditSql);
+    for (const sql of [
+      "ALTER TABLE report_audit_logs ADD COLUMN submission_kind ENUM('initial', 'revision') DEFAULT NULL",
+      'ALTER TABLE report_audit_logs ADD COLUMN report_snapshot LONGBLOB NULL',
+      'ALTER TABLE report_audit_logs ADD INDEX idx_report_submission (report_id, submission_kind)'
+    ]) {
+      try {
+        await connection.query(sql);
+      } catch (error) {
+        if (!['ER_DUP_FIELDNAME', 'ER_DUP_KEYNAME'].includes(error.code)) throw error;
+      }
+    }
 
     
     // 3. Dynamic Custom Forms Table

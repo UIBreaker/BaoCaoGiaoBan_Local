@@ -1,4 +1,6 @@
 const pool = require('../config/db');
+const { promisify } = require('node:util');
+const decompressSnapshot = promisify(require('node:zlib').gunzip);
 
 const DEPARTMENT_NAMES = {
   lck: 'Khoa Liên Chuyên Khoa',
@@ -19,193 +21,157 @@ const CORE_12_DEPTS = [
   'hscc_tnt', 'noi', 'ngoai_th', 'ctch', 'san', 'nhi', 'nhiem', 'gmhs', 'yhct_phcn', 'cdha', 'xn', 'lck'
 ];
 
-/**
- * GET /api/admin/submission-history/shift-reports
- * Lịch sử nộp Báo Cáo Giao Ban 12 Khoa Phòng
- */
+const isoTimestamp = (epoch) => epoch == null ? null : new Date(Number(epoch) * 1000).toISOString();
+const vietnamToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+const isDate = (date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+  && new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) === date;
+
 const getShiftReportHistory = async (req, res, next) => {
+  let connection;
   try {
     const { date, startDate, endDate, departmentCode, searchTerm, status } = req.query;
-
-    let targetDate = date || new Date().toISOString().split('T')[0];
-
-    let whereClauses = [];
-    let queryParams = [];
-
-    // Date filtering
-    if (startDate && endDate) {
-      whereClauses.push('r.report_date BETWEEN ? AND ?');
-      queryParams.push(startDate, endDate);
-    } else if (date) {
-      whereClauses.push('r.report_date = ?');
-      queryParams.push(date);
+    const targetDate = date ?? vietnamToday();
+    const ranged = startDate != null || endDate != null;
+    if (!isDate(targetDate) || (ranged && (!isDate(startDate) || !isDate(endDate) || startDate > endDate))) {
+      return res.status(400).json({ success: false, error: 'Chọn ngày trực hoặc khoảng ngày hợp lệ.' });
     }
 
-    // Department filtering
-    if (departmentCode && departmentCode !== 'all') {
-      whereClauses.push('r.department_code = ?');
-      queryParams.push(departmentCode);
+    const conditions = [ranged ? 'r.report_date BETWEEN ? AND ?' : 'r.report_date = ?'];
+    const params = ranged ? [startDate, endDate] : [targetDate];
+    if (typeof departmentCode === 'string' && departmentCode !== 'all') {
+      conditions.push('r.department_code = ?');
+      params.push(departmentCode);
     }
-
-    // Search term (Doctor, Nurse, Department)
-    if (searchTerm && searchTerm.trim()) {
+    if (['submitted', 'draft'].includes(status)) {
+      conditions.push('r.status = ?');
+      params.push(status);
+    }
+    if (typeof searchTerm === 'string' && searchTerm.trim()) {
       const term = `%${searchTerm.trim()}%`;
-      whereClauses.push('(r.doctor_name LIKE ? OR r.nurse_name LIKE ? OR r.department_code LIKE ? OR u.department_name LIKE ?)');
-      queryParams.push(term, term, term, term);
+      const matchingCodes = Object.keys(DEPARTMENT_NAMES).filter(code =>
+        DEPARTMENT_NAMES[code].toLocaleLowerCase('vi').includes(searchTerm.trim().toLocaleLowerCase('vi')));
+      const departmentMatch = matchingCodes.length ? ` OR r.department_code IN (${matchingCodes.map(() => '?').join(',')})` : '';
+      conditions.push(`(r.doctor_name LIKE ? OR r.nurse_name LIKE ? OR r.department_code LIKE ?${departmentMatch})`);
+      params.push(term, term, term, ...matchingCodes);
     }
 
-    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
-    // Fetch reports with case counts
-    const sql = `
-      SELECT 
-        r.id,
-        r.department_code,
-        COALESCE(u.department_name, r.department_code) AS department_name,
-        r.report_date,
-        r.doctor_name,
-        r.nurse_name,
-        r.room,
-        r.shift_time,
-        r.is_locked,
-        r.locked_at,
-        r.locked_by,
-        r.created_at,
-        r.updated_at,
-        r.report_data,
-        u.avatar_url,
-        (SELECT COUNT(*) FROM report_audit_logs ral WHERE ral.report_id = r.id AND ral.action_type = 'UPDATE') AS edit_count,
+    connection = await pool.getConnection();
+    await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    const [rows] = await connection.execute(`
+      SELECT r.id, r.department_code, r.report_date, r.doctor_name, r.nurse_name, r.status, r.is_locked,
+        UNIX_TIMESTAMP(r.created_at) AS created_epoch,
         (SELECT COUNT(*) FROM surgery_cases sc WHERE sc.report_id = r.id) AS surgery_count,
         (SELECT COUNT(*) FROM transfer_cases tc WHERE tc.report_id = r.id) AS transfer_count,
         (SELECT COUNT(*) FROM critical_cases cc WHERE cc.report_id = r.id) AS critical_count,
         (SELECT COUNT(*) FROM death_cases dc WHERE dc.report_id = r.id) AS death_count
-      FROM reports r
-      LEFT JOIN users u ON r.department_code = u.department_code
-      ${whereSql}
-      ORDER BY r.created_at DESC, r.report_date DESC
-    `;
+      FROM reports r WHERE ${conditions.join(' AND ')}
+      ORDER BY r.report_date DESC, r.id DESC
+    `, params);
 
-    const [rows] = await pool.execute(sql, queryParams);
-
-    // Fetch revision audit logs for these reports in a single query
-    const reportIds = rows.map(r => r.id);
-    const auditLogsByReport = new Map();
-    if (reportIds.length > 0) {
-      const placeholders = reportIds.map(() => '?').join(',');
-      const [logs] = await pool.execute(
-        `SELECT id, report_id, department_code, report_date, action_type, doctor_name, nurse_name, changes_summary, created_at
-         FROM report_audit_logs
-         WHERE report_id IN (${placeholders})
-         ORDER BY created_at ASC`,
-        reportIds
-      );
-      logs.forEach(l => {
-        if (!auditLogsByReport.has(l.report_id)) {
-          auditLogsByReport.set(l.report_id, []);
-        }
-        auditLogsByReport.get(l.report_id).push({
-          id: l.id,
-          actionType: l.action_type,
-          doctorName: l.doctor_name || '',
-          nurseName: l.nurse_name || '',
-          changesSummary: l.changes_summary || '',
-          createdAt: l.created_at
+    const logsByReport = new Map(rows.map(row => [row.id, []]));
+    if (rows.length) {
+      const [logs] = await connection.execute(`
+        SELECT CAST(a.id AS CHAR) AS id, a.report_id, a.changes_summary, a.submission_kind,
+          a.report_snapshot IS NOT NULL AS has_snapshot, UNIX_TIMESTAMP(a.created_at) AS epoch
+        FROM report_audit_logs a JOIN reports r ON r.id = a.report_id
+        WHERE ${conditions.join(' AND ')}
+        ORDER BY a.id
+      `, params);
+      for (const log of logs) {
+        logsByReport.get(log.report_id)?.push({
+          id: log.id,
+          changesSummary: log.changes_summary || '',
+          submissionKind: log.submission_kind,
+          hasSnapshot: Boolean(log.has_snapshot),
+          createdAt: isoTimestamp(log.epoch)
         });
-      });
+      }
     }
 
-    // Process rows to compute deadline punctuality & stats
-    const processedHistory = rows.map(r => {
-      // Determine if submitted on time (Standard: Submitted before 07:30 AM on handover day)
-      let isOnTime = true;
-      if (r.created_at) {
-        const dateStr = typeof r.created_at === 'string' && !r.created_at.includes('Z')
-          ? `${r.created_at.replace(' ', 'T')}Z`
-          : r.created_at;
-        const createdDate = new Date(dateStr);
-        // Convert to Vietnam Time (UTC+7)
-        const vnHours = (createdDate.getUTCHours() + 7) % 24;
-        const vnMinutes = createdDate.getUTCMinutes();
-        if (vnHours > 7 || (vnHours === 7 && vnMinutes > 30)) {
-          isOnTime = false;
-        }
-      }
-
+    const history = rows.map(row => {
+      const revisionLogs = logsByReport.get(row.id);
+      const submissions = revisionLogs.filter(log => log.submissionKind);
+      const caseCounts = {
+        surgery: Number(row.surgery_count),
+        transfer: Number(row.transfer_count),
+        critical: Number(row.critical_count),
+        death: Number(row.death_count)
+      };
+      caseCounts.total = Object.values(caseCounts).reduce((sum, count) => sum + count, 0);
       return {
-        id: r.id,
-        departmentCode: r.department_code,
-        departmentName: DEPARTMENT_NAMES[r.department_code] || r.department_name,
-        reportDate: r.report_date,
-        doctorName: r.doctor_name || '',
-        nurseName: r.nurse_name || '',
-        room: r.room || '',
-        shiftTime: r.shift_time || '24/24',
-        isLocked: Boolean(r.is_locked),
-        lockedAt: r.locked_at,
-        lockedBy: r.locked_by,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        avatarUrl: r.avatar_url || '',
-        editCount: Number(r.edit_count || 0),
-        revisionLogs: auditLogsByReport.get(r.id) || [],
-        isOnTime,
-        caseCounts: {
-          surgery: Number(r.surgery_count || 0),
-          transfer: Number(r.transfer_count || 0),
-          critical: Number(r.critical_count || 0),
-          death: Number(r.death_count || 0),
-          total: Number(r.surgery_count || 0) + Number(r.transfer_count || 0) + Number(r.critical_count || 0) + Number(r.death_count || 0)
-        }
+        id: row.id,
+        departmentCode: row.department_code,
+        departmentName: DEPARTMENT_NAMES[row.department_code] || row.department_code,
+        reportDate: row.report_date,
+        doctorName: row.doctor_name || '',
+        nurseName: row.nurse_name || '',
+        isLocked: Boolean(row.is_locked),
+        status: row.status,
+        createdAt: isoTimestamp(row.created_epoch),
+        firstSubmittedAt: submissions.find(log => log.submissionKind === 'initial')?.createdAt ?? null,
+        lastSubmittedAt: submissions.at(-1)?.createdAt ?? null,
+        editCount: submissions.filter(log => log.submissionKind === 'revision').length,
+        revisionLogs,
+        caseCounts
       };
     });
+    history.sort((left, right) =>
+      (right.lastSubmittedAt || right.createdAt || '').localeCompare(left.lastSubmittedAt || left.createdAt || ''));
 
-    // 12-Department Status Matrix for targetDate
-    const [dateReports] = await pool.execute(
-      `SELECT r.id, r.department_code, r.doctor_name, r.nurse_name, r.is_locked, r.created_at, r.updated_at
-       FROM reports r
-       WHERE r.report_date = ?`,
-      [targetDate]
-    );
-
-    const submittedMap = new Map();
-    dateReports.forEach(dr => {
-      submittedMap.set(dr.department_code, dr);
-    });
-
-    const matrix12Depts = CORE_12_DEPTS.map(code => {
-      const report = submittedMap.get(code);
+    const [dateReports] = ranged ? [[]] : await connection.execute(`
+      SELECT r.department_code, r.status, r.doctor_name,
+        (SELECT UNIX_TIMESTAMP(a.created_at) FROM report_audit_logs a
+         WHERE a.report_id = r.id AND a.submission_kind IS NOT NULL ORDER BY a.id DESC LIMIT 1) AS submitted_epoch
+      FROM reports r WHERE r.report_date = ?
+    `, [targetDate]);
+    await connection.commit();
+    const reportsByDept = new Map(dateReports.map(row => [row.department_code, row]));
+    const matrix12Depts = ranged ? [] : CORE_12_DEPTS.map(code => {
+      const report = reportsByDept.get(code);
       return {
         departmentCode: code,
-        departmentName: DEPARTMENT_NAMES[code] || code,
-        isSubmitted: Boolean(report),
-        reportId: report ? report.id : null,
-        doctorName: report ? report.doctor_name : null,
-        nurseName: report ? report.nurse_name : null,
-        isLocked: report ? Boolean(report.is_locked) : false,
-        submittedAt: report ? report.created_at : null,
-        updatedAt: report ? report.updated_at : null
+        departmentName: DEPARTMENT_NAMES[code],
+        status: report?.status ?? null,
+        doctorName: report?.doctor_name ?? null,
+        submittedAt: isoTimestamp(report?.submitted_epoch)
       };
     });
-
-    const submittedCount = matrix12Depts.filter(d => d.isSubmitted).length;
-    const pendingCount = matrix12Depts.length - submittedCount;
-
-    res.json({
+    const totalSubmitted = matrix12Depts.filter(dept => dept.status === 'submitted').length;
+    res.set('Cache-Control', 'no-store').json({
       success: true,
       data: {
-        history: processedHistory,
+        history,
         matrix12Depts,
-        summary: {
-          targetDate,
-          totalSubmitted: submittedCount,
-          totalPending: pendingCount,
-          totalDepts: matrix12Depts.length,
-          totalHistoryRecords: processedHistory.length,
-          onTimeCount: processedHistory.filter(h => h.isOnTime).length,
-          lateCount: processedHistory.filter(h => !h.isOnTime).length,
-          lockedCount: processedHistory.filter(h => h.isLocked).length
-        }
+        summary: { targetDate, totalSubmitted, totalDepts: matrix12Depts.length }
       }
+    });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    next(error);
+  } finally {
+    connection?.release();
+  }
+};
+
+const getShiftReportVersion = async (req, res, next) => {
+  try {
+    const { reportId, versionId } = req.params;
+    if (!/^\d{1,10}$/.test(reportId) || !/^\d{1,20}$/.test(versionId)) {
+      return res.status(400).json({ success: false, error: 'Mã báo cáo hoặc lượt nộp không hợp lệ.' });
+    }
+    const [[version]] = await pool.execute(`
+      SELECT a.report_snapshot, UNIX_TIMESTAMP(a.created_at) AS epoch
+      FROM report_audit_logs a JOIN reports r ON r.id = a.report_id
+      WHERE a.report_id = ? AND a.id = ? AND a.submission_kind IS NOT NULL AND a.report_snapshot IS NOT NULL
+    `, [reportId, versionId]);
+    if (!version) {
+      return res.status(404).json({ success: false, error: 'Lượt nộp này không có nội dung lưu trữ.' });
+    }
+    const report = JSON.parse((await decompressSnapshot(version.report_snapshot)).toString('utf8'));
+    res.set('Cache-Control', 'no-store').json({
+      success: true,
+      data: { id: versionId, submittedAt: isoTimestamp(version.epoch), report }
     });
   } catch (error) {
     next(error);
@@ -278,8 +244,8 @@ const getCustomFormsHistory = async (req, res, next) => {
         cfs.submission_date,
         cfs.status,
         cfs.submission_data,
-        cfs.created_at,
-        cfs.updated_at
+        UNIX_TIMESTAMP(cfs.created_at) AS created_epoch,
+        UNIX_TIMESTAMP(cfs.updated_at) AS updated_epoch
       FROM custom_form_submissions cfs
       JOIN custom_forms cf ON cfs.form_id = cf.id
       LEFT JOIN system_users su ON cfs.submitted_by_user = su.username
@@ -309,7 +275,9 @@ const getCustomFormsHistory = async (req, res, next) => {
     res.json({
       success: true,
       data: {
-        history: rows,
+        history: rows.map(({ created_epoch, updated_epoch, ...row }) => ({
+          ...row, created_at: isoTimestamp(created_epoch), updated_at: isoTimestamp(updated_epoch)
+        })),
         formsList,
         summary: {
           totalSubmissions: rows.length,
@@ -325,5 +293,6 @@ const getCustomFormsHistory = async (req, res, next) => {
 
 module.exports = {
   getShiftReportHistory,
+  getShiftReportVersion,
   getCustomFormsHistory
 };

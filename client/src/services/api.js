@@ -67,9 +67,11 @@ api.interceptors.response.use(
   },
   (error) => {
     if (error.response && error.response.status === 401) {
-      const isAuthEndpoint = error.config?.url?.includes('/auth/login') || error.config?.url?.includes('/auth/register');
+      const isAuthEndpoint = ['/auth/login', '/auth/register', '/auth/change-password'].includes(error.config?.url);
+      const sentAuthorization = error.config?.headers?.Authorization;
+      const currentToken = localStorage.getItem('token');
       // Only clear token and redirect if an authenticated session expired, NOT on a failed login attempt
-      if (!isAuthEndpoint) {
+      if (!isAuthEndpoint && currentToken && sentAuthorization === `Bearer ${currentToken}`) {
         localStorage.removeItem('token');
         clearApiCache();
         if (window.location.pathname !== '/' && window.location.pathname !== '/login') {

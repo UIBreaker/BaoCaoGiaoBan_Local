@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useContext, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useContext, useCallback, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
@@ -23,6 +23,7 @@ import {
   FaTrashAlt
 } from 'react-icons/fa';
 import reportService from '../services/reportService';
+import systemUserService from '../services/systemUserService';
 import MedicalPrintView from '../components/common/MedicalPrintView';
 import Footer from '../components/common/Footer';
 import AdminReportDetailModal from '../components/admin/modals/AdminReportDetailModal';
@@ -75,6 +76,35 @@ const AdminDashboard = () => {
   
   // Active Tab State: 'reports' | 'staff' | 'database' | 'accounts'
   const [activeTab, setActiveTab] = useState('reports');
+  const [accountRequestCount, setAccountRequestCount] = useState(0);
+  const accountRequestSequence = useRef(0);
+
+  const refreshAccountRequests = useCallback(async (signal) => {
+    const request = ++accountRequestSequence.current;
+    try {
+      const count = await systemUserService.getAccountRequestCount(signal);
+      if (!signal?.aborted && request === accountRequestSequence.current) {
+        setAccountRequestCount(count);
+      }
+    } catch {
+      // Keep the last known status until the next refresh.
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => {
+      if (!document.hidden) refreshAccountRequests(controller.signal);
+    };
+    refresh();
+    const interval = window.setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [refreshAccountRequests]);
 
   // Mobile Drawer State
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -1133,7 +1163,9 @@ const AdminDashboard = () => {
             <button
               type="button"
               onClick={() => { setActiveTab('accounts'); setMobileDrawerOpen(false); }}
+              aria-label={accountRequestCount > 0 ? 'Quản Lý Tài Khoản, có yêu cầu cần xử lý' : 'Quản Lý Tài Khoản'}
               style={{
+                position: 'relative',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
@@ -1166,6 +1198,12 @@ const AdminDashboard = () => {
             >
               <FaUserShield style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
               {!isSidebarCollapsed && <span>Quản Lý Tài Khoản</span>}
+              {accountRequestCount > 0 && (
+                <span aria-hidden="true" title="Có yêu cầu cần xử lý" style={{
+                  width: 8, height: 8, flexShrink: 0, borderRadius: '50%', backgroundColor: '#EF4444',
+                  ...(isSidebarCollapsed ? { position: 'absolute', top: 8, right: 8 } : { marginLeft: 'auto' })
+                }} />
+              )}
             </button>
           </nav>
         </div>
@@ -1440,7 +1478,7 @@ const AdminDashboard = () => {
             {activeTab === 'custom_forms' && <CustomFormsTab />}
             {activeTab === 'staff' && <StaffTab />}
             {activeTab === 'database' && <DatabaseTab date={date} />}
-            {activeTab === 'accounts' && <AccountsTab />}
+            {activeTab === 'accounts' && <AccountsTab requestCount={accountRequestCount} onRequestsChanged={refreshAccountRequests} />}
           </Suspense>
         </main>
 

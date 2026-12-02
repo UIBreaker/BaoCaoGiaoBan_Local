@@ -441,7 +441,7 @@ ${symptoms ? `- Lâm sàng: ${symptoms}\n` : ''}${tests ? `- Cận lâm sàng: $
                       <input
                         type="text"
                         placeholder="VD: Bàn giao tua sau theo dõi tiếp"
-                        value={cc.notes !== undefined ? cc.notes : 'Bàn giao tua sau theo dõi tiếp'}
+                        value={cc.notes ?? ''}
                         onChange={(e) => handleChange(id, 'notes', e.target.value)}
                         style={{ borderColor: '#DDD6FE' }}
                       />

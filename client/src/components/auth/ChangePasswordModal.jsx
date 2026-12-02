@@ -66,7 +66,7 @@ const ChangePasswordModal = ({
       });
 
       if (res && res.success) {
-        if (onSuccess) onSuccess(res.data);
+        if (onSuccess) onSuccess(res.data, newPassword);
       }
     } catch (err) {
       const rawErr = err.response?.data?.error || err.response?.data?.message || err.message;

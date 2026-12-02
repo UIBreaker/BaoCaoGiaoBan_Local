@@ -12,8 +12,8 @@ import {
 } from 'react-icons/fa';
 import authService from '../../services/authService';
 
-const ForgotPasswordModal = ({ isOpen, onClose }) => {
-  const [username, setUsername] = useState('');
+const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
+  const [username, setUsername] = useState(initialUsername);
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');

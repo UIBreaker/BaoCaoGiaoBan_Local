@@ -1,0 +1,128 @@
+.shift-receipt {
+  --receipt-ink: #14335a;
+  --receipt-muted: #4f6581;
+  --receipt-line: #dce7f0;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: clamp(.75rem, 4vw, 2.5rem);
+  background: radial-gradient(ellipse at center top, #dff4ef 0, #f0f6fc 57%, #f7f9fc 100%);
+  color: var(--receipt-ink);
+}
+
+.shift-receipt-card {
+  width: min(100%, 820px);
+  overflow: hidden;
+  border: 1px solid var(--receipt-line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 20px 70px #13365b1a;
+}
+
+.shift-receipt-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(.75rem, 3vw, 1.3rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  border-top: 5px solid #07836e;
+  border-bottom: 1px solid #cfe9e1;
+  background: linear-gradient(120deg, #effbf5, #f3f8ff);
+}
+
+.shift-receipt-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(2.35rem, 8vw, 3.7rem);
+  aspect-ratio: 1;
+  border-radius: 16px;
+  background: #08765f;
+  color: white;
+  font-size: clamp(.95rem, 4vw, 1.45rem);
+  box-shadow: 0 4px 12px #08765f2b;
+}
+
+.shift-receipt-hero h1 {
+  margin: 0;
+  font-size: clamp(1.2rem, 3.6vw, 1.85rem);
+  line-height: 1.2;
+  letter-spacing: -.02em;
+  color: var(--receipt-ink);
+}
+
+.shift-receipt-hero p { margin: .55rem 0 0; color: var(--receipt-muted); line-height: 1.5; }
+.shift-receipt-revision { margin-top: .8rem; }
+.shift-receipt-revision span {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+  padding: .36rem .65rem;
+  border: 1px solid #b8dcd2;
+  border-radius: 7px;
+  background: #e0f5ed;
+  color: #075947;
+  font-size: .85rem;
+  font-weight: 750;
+}
+.shift-receipt-revision small { display: block; margin-top: .35rem; color: var(--receipt-muted); }
+
+.shift-receipt-content { padding: clamp(.9rem, 4vw, 1.65rem); }
+.shift-receipt-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; margin: 0; }
+.shift-receipt-grid dt { color: var(--receipt-muted); font-size: .81rem; font-weight: 650; }
+.shift-receipt-grid dd { margin: .2rem 0 0; font-weight: 750; overflow-wrap: anywhere; }
+
+.shift-receipt-metrics > div {
+  padding: .8rem;
+  border: 1px solid var(--receipt-line);
+  border-radius: 11px;
+  background: #f7faff;
+}
+.shift-receipt-metrics dt { display: flex; align-items: center; gap: .38rem; line-height: 1.2; }
+.shift-receipt-metrics dt svg { flex: none; color: #087485; }
+.shift-receipt-metrics dd { font-size: 1.52rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.shift-receipt-metrics dd span { font-size: .8rem; font-weight: 600; }
+
+.shift-receipt-details { margin-top: .9rem; padding: .85rem 0; font-size: .92rem; }
+.shift-receipt-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem .7rem;
+  padding: .7rem 0;
+  border-top: 1px solid var(--receipt-line);
+  color: var(--receipt-muted);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.shift-receipt-meta strong, .shift-receipt-meta time { color: var(--receipt-ink); font-weight: 700; }
+
+.shift-receipt-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .6rem; }
+.shift-receipt-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .56rem .95rem;
+  border: 1px solid #c9daeb;
+  border-radius: 9px;
+  background: #f4f8fd;
+  color: #164273;
+  font: inherit;
+  font-size: .91rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+.shift-receipt-actions button:hover { background: #e9f2fd; }
+.shift-receipt-actions .shift-receipt-edit { border-color: #076e59; background: #08765f; color: #fff; }
+.shift-receipt-actions .shift-receipt-edit:hover { background: #065d4b; }
+.shift-receipt-actions .shift-receipt-logout { margin-left: auto; color: #9d2b34; background: #fff; }
+.shift-receipt-actions .shift-receipt-logout:hover { background: #fff3f4; }
+.shift-receipt-actions button:focus-visible { outline: 3px solid #1683bd; outline-offset: 2px; }
+
+@media (max-width: 560px) {
+  .shift-receipt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-receipt-hero p { font-size: .87rem; }
+  .shift-receipt-actions .shift-receipt-edit { flex-basis: 100%; }
+  .shift-receipt-actions .shift-receipt-logout { margin-left: 0; }
+}

@@ -10,7 +10,7 @@ const reportService = {
     return response.data;
   },
   getReport: async (departmentCode, date) => {
-    const response = await api.get(`/reports/${departmentCode}/${date}`);
+    const response = await api.get(`/reports/${departmentCode}/${date}`, { useCache: false });
     return response.data;
   },
   getReportsByDate: async (date) => {

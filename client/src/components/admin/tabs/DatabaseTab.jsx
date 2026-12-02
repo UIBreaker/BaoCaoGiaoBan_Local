@@ -1,641 +1,214 @@
-import React, { useState, useEffect } from 'react';
-import {
-  FaDatabase,
-  FaSync,
-  FaSpinner,
-  FaHdd,
-  FaLayerGroup,
-  FaCalendarAlt,
-  FaTable,
-  FaFileAlt,
-  FaChartPie,
-  FaServer,
-  FaCheckCircle
-} from 'react-icons/fa';
+import React, { useEffect, useState } from 'react';
+import { FaCalendarAlt, FaDatabase, FaFileAlt, FaHdd, FaImage, FaSync } from 'react-icons/fa';
 import reportService from '../../../services/reportService';
-import MedicalLoader from '../../common/MedicalLoader';
-import CountUpNumber from '../../common/CountUpNumber';
+import './databaseTab.css';
 
-const DatabaseTab = ({ date }) => {
-  const [loadingDb, setLoadingDb] = useState(false);
-  const [dbStats, setDbStats] = useState(null);
-  const [dbError, setDbError] = useState('');
-  const [lastDbUpdate, setLastDbUpdate] = useState('');
+const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+const time = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh' });
+const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 
-  // Daily payload stats
-  const [payloadDate, setPayloadDate] = useState(() => date || new Date().toISOString().split('T')[0]);
-  const [payloadData, setPayloadData] = useState(null);
-  const [loadingPayload, setLoadingPayload] = useState(false);
-  const [payloadError, setPayloadError] = useState('');
+function formatBytes(bytes) {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    unit++;
+    value /= 1024;
+  }
+  return number.format(value) + ' ' + units[unit];
+}
 
-  useEffect(() => {
-    if (date) {
-      setPayloadDate(date);
-    }
-  }, [date]);
+function Bytes({ value }) {
+  return <span title={number.format(value) + ' byte'}>{formatBytes(value)}</span>;
+}
 
-  const fetchDatabaseStats = async () => {
-    setLoadingDb(true);
-    setDbError('');
-    try {
-      const res = await reportService.getDatabaseStats();
-      if (res && res.success) {
-        setDbStats(res.data);
-        setLastDbUpdate(new Date().toLocaleTimeString('vi-VN'));
-      }
-    } catch (err) {
-      setDbError(err.response?.data?.error || err.message || 'Lỗi khi tải thông số database');
-    } finally {
-      setLoadingDb(false);
-    }
-  };
+const formatPercent = value => value > 0 && value < 0.01 ? '<0,01%' : number.format(value) + '%';
+const displayDate = date => date.split('-').reverse().join('/');
+const statuses = { submitted: 'Đã nộp', draft: 'Bản nháp', not_submitted: 'Chưa nộp' };
 
-  const fetchPayloadStats = async (targetDate) => {
-    const d = targetDate || payloadDate;
-    setLoadingPayload(true);
-    setPayloadError('');
-    try {
-      const res = await reportService.getReportsPayloadSize(d);
-      if (res && res.success) {
-        setPayloadData(res.data);
-      }
-    } catch (err) {
-      setPayloadError(err.response?.data?.error || err.message || 'Lỗi khi tính dung lượng báo cáo');
-    } finally {
-      setLoadingPayload(false);
-    }
-  };
+function Metric({ label, value, detail, Icon = FaFileAlt, tone = 'blue' }) {
+  return (
+    <div className={`db-metric db-metric-${tone}`}>
+      <span className="db-metric-icon"><Icon aria-hidden="true" /></span>
+      <div>
+        <span className="db-metric-label">{label}</span>
+        <strong className="db-metric-value">{value}</strong>
+        {detail && <small>{detail}</small>}
+      </div>
+    </div>
+  );
+}
+
+export default function DatabaseTab({ date }) {
+  const [selectedDate, setSelectedDate] = useState(() => date || new Date().toISOString().slice(0, 10));
+  const [refresh, setRefresh] = useState(0);
+  const [overview, setOverview] = useState(null);
+  const [daily, setDaily] = useState(null);
+  const [overviewError, setOverviewError] = useState('');
+  const [dailyError, setDailyError] = useState('');
+  const [loadingOverview, setLoadingOverview] = useState(true);
+  const [loadingDaily, setLoadingDaily] = useState(true);
+  const [lastChecked, setLastChecked] = useState('');
+
+  useEffect(() => { if (date) setSelectedDate(date); }, [date]);
 
   useEffect(() => {
-    fetchDatabaseStats();
-    fetchPayloadStats(payloadDate);
-  }, []);
+    let current = true;
+    setLoadingOverview(true);
+    setOverviewError('');
+    reportService.getDatabaseStats()
+      .then(result => {
+        if (!result.success) throw new Error();
+        if (current) {
+          setOverview(result.data);
+          setLastChecked(time.format(new Date()));
+        }
+      })
+      .catch(() => { if (current) setOverviewError('Chưa tải được dung lượng tổng hợp và thông số ổ đĩa.'); })
+      .finally(() => { if (current) setLoadingOverview(false); });
+    return () => { current = false; };
+  }, [refresh]);
 
-  const handleDateChange = (newDate) => {
-    setPayloadDate(newDate);
-    fetchPayloadStats(newDate);
-  };
+  useEffect(() => {
+    let current = true;
+    setLoadingDaily(true);
+    setDailyError('');
+    reportService.getReportsPayloadSize(selectedDate)
+      .then(result => {
+        if (!result.success) throw new Error();
+        if (current) setDaily(result.data);
+      })
+      .catch(() => { if (current) setDailyError('Chưa tải được dung lượng cho ngày đã chọn.'); })
+      .finally(() => { if (current) setLoadingDaily(false); });
+    return () => { current = false; };
+  }, [selectedDate, refresh]);
+
+  const busy = loadingOverview || loadingDaily;
+  const disk = overview?.physicalStorage;
+  const totals = overview?.reportStorage;
+  const imageDays = overview?.imageDays || [];
+  const day = daily?.date === selectedDate ? daily : null;
 
   return (
-    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      
-      {/* 1. Header Toolbar */}
-      <div style={{
-        backgroundColor: '#FFFFFF',
-        borderRadius: '14px',
-        border: '1px solid #E2E8F0',
-        padding: '0.85rem 1.35rem',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '0.85rem',
-        boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div style={{
-            width: '40px',
-            height: '40px',
-            borderRadius: '10px',
-            backgroundColor: '#EFF6FF',
-            color: '#2563EB',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '1.15rem',
-            flexShrink: 0
-          }}>
-            <FaDatabase />
-          </div>
-          <div>
-            <h3 style={{ fontSize: '1rem', fontWeight: '800', color: '#0F2C59', margin: 0, lineHeight: 1.2 }}>
-              Trạng Thái & Dung Lượng Cơ Sở Dữ Liệu
-            </h3>
-            <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0.15rem 0 0 0' }}>
-              Giám sát dung lượng CSDL MySQL thử trên LAN và lưu lượng báo cáo phát sinh.
-            </p>
-          </div>
+    <section className="db-dashboard" aria-labelledby="database-title">
+      <header className="db-panel db-toolbar">
+        <div className="db-title">
+          <span className="db-metric-icon"><FaDatabase aria-hidden="true" /></span>
+          <div><h2 id="database-title">Dung lượng cơ sở dữ liệu</h2><p>MySQL Local · Báo cáo giao ban toàn viện</p></div>
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          {lastDbUpdate && (
-            <span style={{
-              fontSize: '0.78rem',
-              color: '#64748B',
-              backgroundColor: '#F8FAFC',
-              padding: '0.35rem 0.65rem',
-              borderRadius: '6px',
-              border: '1px solid #E2E8F0',
-              fontWeight: '600'
-            }}>
-              Cập nhật: <strong style={{ color: '#0F2C59' }}>{lastDbUpdate}</strong>
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              fetchDatabaseStats();
-              fetchPayloadStats(payloadDate);
-            }}
-            disabled={loadingDb || loadingPayload}
-            style={{
-              backgroundColor: '#2563EB',
-              color: '#FFFFFF',
-              border: 'none',
-              borderRadius: '8px',
-              padding: '0.45rem 0.95rem',
-              fontWeight: '800',
-              fontSize: '0.82rem',
-              cursor: (loadingDb || loadingPayload) ? 'not-allowed' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)'
-            }}
-          >
-            <FaSync className={(loadingDb || loadingPayload) ? 'spinner' : ''} size={11} />
-            {(loadingDb || loadingPayload) ? 'Đang kiểm tra...' : 'Làm Mới Dữ Liệu'}
+        <div className="db-toolbar-actions">
+          {lastChecked && <small>Cập nhật {lastChecked}</small>}
+          <button type="button" className="db-refresh" disabled={busy} onClick={() => setRefresh(count => count + 1)}>
+            <FaSync aria-hidden="true" className={busy ? 'spinner' : undefined} /> Làm mới dữ liệu
           </button>
         </div>
-      </div>
+      </header>
 
-      {dbError && (
-        <div style={{
-          backgroundColor: '#FEF2F2',
-          border: '1px solid #FECACA',
-          color: '#DC2626',
-          padding: '0.75rem 1rem',
-          borderRadius: '10px',
-          fontSize: '0.85rem',
-          fontWeight: '600'
-        }}>
-          ⚠️ <strong>Lỗi kết nối cơ sở dữ liệu:</strong> {dbError}
+      {overviewError && <p className="db-alert" role="alert">{overviewError}</p>}
+      {!overview && loadingOverview && <p className="db-loading" role="status">Đang tổng hợp dữ liệu…</p>}
+      {totals && (
+        <div className="db-grid db-overview">
+          <Metric label="Dung lượng báo cáo tích lũy" Icon={FaDatabase} value={<Bytes value={totals.totalBytes} />}
+            detail={<>Văn bản <Bytes value={totals.textBytes} /> · Ảnh <Bytes value={totals.imageBytes} /></>} />
+          <Metric label="Bản ghi báo cáo" Icon={FaFileAlt} tone="violet" value={number.format(totals.reportCount)}
+            detail="Tất cả ngày còn lưu, gồm cả bản nháp" />
+          <Metric label="Tệp dữ liệu MySQL Giao ban" Icon={FaHdd} tone="green" value={<Bytes value={disk.mysqlBytes} />}
+            detail={formatPercent(disk.mysqlPercentage) + ' tổng dung lượng ổ đĩa'} />
         </div>
       )}
 
-      {/* 2. Top Summary Stat Cards Grid (3 Cards) */}
-      {dbStats && (
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: '1.25rem'
-        }}>
-          {/* Card 1: Storage Size */}
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '16px',
-            padding: '1.25rem 1.5rem',
-            border: '1px solid #E2E8F0',
-            borderLeft: '4px solid #2563EB',
-            boxShadow: '0 2px 10px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '1.25rem'
-          }}>
-            <div style={{
-              width: '54px',
-              height: '54px',
-              borderRadius: '50%',
-              backgroundColor: '#EFF6FF',
-              color: '#2563EB',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.5rem',
-              flexShrink: 0
-            }}>
-              <FaHdd />
-            </div>
-            <div>
-              <div style={{ fontSize: '1.85rem', fontWeight: '900', color: '#0F2C59', lineHeight: '1.1', fontFamily: "'Roboto Mono', monospace" }}>
-                <CountUpNumber
-                  value={Number(dbStats.physicalStorage?.usedMb !== undefined ? dbStats.physicalStorage.usedMb : (dbStats.totalDataSizeMb !== undefined ? dbStats.totalDataSizeMb : 0.44))}
-                  decimals={2}
-                  suffix=" MB"
-                  duration={800}
-                />
-              </div>
-              <div style={{ fontSize: '0.82rem', fontWeight: '800', color: '#0F2C59', textTransform: 'uppercase', letterSpacing: '0.4px', marginTop: '0.2rem' }}>
-                DUNG LƯỢNG SỬ DỤNG
-              </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.1rem' }}>
-                Giới hạn: <strong>{dbStats.physicalStorage?.totalMb} MB</strong> ({dbStats.physicalStorage?.usagePercentage || 0}%)
-              </div>
-            </div>
+      {disk && (
+        <section className="db-panel db-disk" aria-labelledby="db-disk-title">
+          <div className="db-section-heading">
+            <h3 id="db-disk-title"><FaHdd aria-hidden="true" /> Ổ đĩa chứa MySQL <span>{disk.drive}</span></h3>
+            <span className={`db-disk-status db-disk-${disk.statusLevel}`}>Ổ đĩa đã dùng {formatPercent(disk.usagePercentage)}</span>
           </div>
-
-          {/* Card 2: Report Records */}
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '16px',
-            padding: '1.25rem 1.5rem',
-            border: '1px solid #E2E8F0',
-            borderLeft: '4px solid #7C3AED',
-            boxShadow: '0 2px 10px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '1.25rem'
-          }}>
-            <div style={{
-              width: '54px',
-              height: '54px',
-              borderRadius: '50%',
-              backgroundColor: '#EDE9FE',
-              color: '#7C3AED',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.5rem',
-              flexShrink: 0
-            }}>
-              <FaFileAlt />
-            </div>
-            <div>
-              <div style={{ fontSize: '1.85rem', fontWeight: '900', color: '#6D28D9', lineHeight: '1.1', fontFamily: "'Roboto Mono', monospace" }}>
-                <CountUpNumber
-                  value={dbStats.tables?.find(t => t.tableName === 'reports')?.rowsCount ?? dbStats.totalRows ?? 0}
-                  duration={900}
-                />
-              </div>
-              <div style={{ fontSize: '0.82rem', fontWeight: '800', color: '#6D28D9', textTransform: 'uppercase', letterSpacing: '0.4px', marginTop: '0.2rem' }}>
-                BẢN GHI BÁO CÁO
-              </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.1rem' }}>
-                Tổng số <strong>{dbStats.totalRows || 0}</strong> dòng trong CSDL
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Connection Status */}
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '16px',
-            padding: '1.25rem 1.5rem',
-            border: '1px solid #E2E8F0',
-            borderLeft: '4px solid #10B981',
-            boxShadow: '0 2px 10px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '1.25rem'
-          }}>
-            <div style={{
-              width: '54px',
-              height: '54px',
-              borderRadius: '50%',
-              backgroundColor: '#DCFCE7',
-              color: '#10B981',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.5rem',
-              flexShrink: 0
-            }}>
-              <FaCheckCircle />
-            </div>
-            <div>
-              <div style={{ fontSize: '1.4rem', fontWeight: '900', color: '#15803D', lineHeight: '1.2' }}>
-                Hoạt động tốt
-              </div>
-              <div style={{ fontSize: '0.82rem', fontWeight: '800', color: '#065F46', textTransform: 'uppercase', letterSpacing: '0.4px', marginTop: '0.2rem' }}>
-                TRẠNG THÁI KẾT NỐI
-              </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.1rem' }}>
-                MySQL 8.4 Serverless SSL
-              </div>
-            </div>
-          </div>
-        </div>
+          <progress className={`db-disk-progress db-disk-${disk.statusLevel}`} max="100" value={disk.usagePercentage} aria-label="Tỷ lệ dung lượng ổ đĩa đã dùng" />
+          <dl className="db-disk-values">
+            <div><dt>Tổng dung lượng ổ đĩa</dt><dd><Bytes value={disk.totalBytes} /></dd></div>
+            <div><dt>Đã dùng trên toàn ổ</dt><dd><Bytes value={disk.usedBytes} /></dd></div>
+            <div><dt>Còn trống khả dụng</dt><dd className="db-available"><Bytes value={disk.freeBytes} /></dd></div>
+          </dl>
+        </section>
       )}
 
-      {/* 3. Physical Storage Progress Card */}
-      {dbStats?.physicalStorage && (
-        <div style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '14px',
-          border: '1px solid #E2E8F0',
-          padding: '1.15rem 1.35rem',
-          boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: '800', fontSize: '0.88rem', color: '#0F2C59' }}>
-              <FaServer style={{ color: '#2563EB' }} /> Dung lượng ổ đĩa chứa MySQL thử
-            </div>
-            <span style={{
-              padding: '0.15rem 0.6rem',
-              borderRadius: '999px',
-              fontSize: '0.72rem',
-              fontWeight: '800',
-              backgroundColor: dbStats.physicalStorage.statusLevel === 'safe' ? '#DCFCE7' : '#FEF3C7',
-              color: dbStats.physicalStorage.statusLevel === 'safe' ? '#065F46' : '#92400E'
-            }}>
-              {dbStats.physicalStorage.statusText}
-            </span>
-          </div>
-
-          <div style={{ height: '8px', backgroundColor: '#E2E8F0', borderRadius: '999px', overflow: 'hidden', marginBottom: '0.5rem' }}>
-            <div
-              style={{
-                height: '100%',
-                width: `${Math.min(dbStats.physicalStorage.usagePercentage || 0, 100)}%`,
-                backgroundColor: dbStats.physicalStorage.statusLevel === 'safe' ? '#10B981' : '#F59E0B',
-                borderRadius: '999px',
-                transition: 'width 0.4s ease'
-              }}
-            />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#64748B', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <span>Đã dùng: <strong style={{ color: '#0F2C59' }}>{dbStats.physicalStorage.usedMb} MB</strong> ({dbStats.physicalStorage.usagePercentage}%)</span>
-            <span>Còn trống: <strong style={{ color: '#10B981' }}>{dbStats.physicalStorage.freeMb} MB</strong></span>
-            <span>Tổng cấp phát: <strong style={{ color: '#0F2C59' }}>{dbStats.physicalStorage.totalMb} MB</strong></span>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Daily Payload Size Breakdown Card (Được đặt lên trên Bảng dữ liệu theo yêu cầu) */}
-      <div style={{
-        backgroundColor: '#FFFFFF',
-        borderRadius: '14px',
-        border: '1px solid #E2E8F0',
-        padding: '1.25rem',
-        boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
-      }}>
-        {/* Header with Date Picker */}
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '0.85rem',
-          marginBottom: '1rem',
-          paddingBottom: '0.85rem',
-          borderBottom: '1px solid #E2E8F0'
-        }}>
+      <section className="db-panel db-day" aria-labelledby="db-day-title">
+        <div className="db-section-heading db-day-heading">
           <div>
-            <h4 style={{ fontSize: '0.98rem', fontWeight: '800', color: '#0F2C59', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <FaChartPie style={{ color: '#2563EB' }} /> Dung Lượng Dữ Liệu Báo Cáo Theo Ngày
-            </h4>
-            <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0.2rem 0 0 0' }}>
-              Chi tiết kích thước văn bản và ảnh đính kèm của từng khoa phòng theo ngày giao ban.
-            </p>
+            <h3 id="db-day-title"><FaCalendarAlt aria-hidden="true" /> Dung lượng báo cáo theo ngày</h3>
+            <p>Văn bản tính theo byte UTF-8. Hình ảnh tính theo dữ liệu đính kèm được lưu trong MySQL.</p>
           </div>
-
-          {/* Date Picker Pill */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            backgroundColor: '#EFF6FF',
-            padding: '0.35rem 0.75rem',
-            borderRadius: '8px',
-            border: '1.5px solid #BFDBFE'
-          }}>
-            <FaCalendarAlt style={{ color: '#2563EB', fontSize: '0.85rem' }} />
-            <input
-              type="date"
-              value={payloadDate}
-              onChange={(e) => handleDateChange(e.target.value)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                fontWeight: '700',
-                color: '#1E40AF',
-                fontSize: '0.85rem',
-                outline: 'none',
-                cursor: 'pointer'
-              }}
-            />
+          <div className="db-date-controls">
+            <label>Ngày báo cáo
+              <input type="date" value={selectedDate} onChange={event => {
+                if (event.target.value) setSelectedDate(event.target.value);
+              }} />
+            </label>
+            <label>Các ngày có ảnh
+              <select value={imageDays.some(entry => entry.date === selectedDate) ? selectedDate : ''}
+                disabled={!imageDays.length} onChange={event => setSelectedDate(event.target.value)}>
+                <option value="" disabled>{imageDays.length ? `Chọn trong ${number.format(imageDays.length)} ngày` : 'Chưa có ngày lưu ảnh'}</option>
+                {imageDays.map(entry => (
+                  <option key={entry.date} value={entry.date}>{displayDate(entry.date)} · {formatBytes(entry.imageBytes)}</option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
 
-        {payloadError && (
-          <div style={{ padding: '0.75rem 1rem', backgroundColor: '#FEF2F2', color: '#DC2626', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem' }}>
-            {payloadError}
-          </div>
-        )}
-
-        {loadingPayload ? (
-          <MedicalLoader
-            text="Đang tính toán dung lượng báo cáo các khoa phòng..."
-            subtext="Hệ thống đang quét kích thước văn bản và tệp hình ảnh"
-            minHeight="280px"
-          />
-        ) : !payloadData || !payloadData.departments || payloadData.departments.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#64748B' }}>
-            <FaTable style={{ fontSize: '2.5rem', color: '#CBD5E1', marginBottom: '0.5rem' }} />
-            <p>Chưa có dữ liệu dung lượng báo cáo cho ngày {payloadDate}.</p>
-          </div>
+        {dailyError ? <p className="db-alert" role="alert">{dailyError}</p> : loadingDaily || !day ? (
+          <p className="db-loading" role="status">Đang tính dung lượng ngày {displayDate(selectedDate)}…</p>
         ) : (
           <>
-            {/* Payload summary bar */}
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '1rem',
-              marginBottom: '1rem',
-              backgroundColor: '#F8FAFC',
-              padding: '0.85rem 1.15rem',
-              borderRadius: '10px',
-              border: '1px solid #E2E8F0'
-            }}>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: '700', color: '#64748B' }}>TỔNG DUNG LƯỢNG NGÀY</div>
-                <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#1E40AF', marginTop: '0.15rem' }}>
-                  {payloadData.grandTotalKb !== undefined
-                    ? (payloadData.grandTotalKb >= 1024
-                        ? `${(payloadData.grandTotalKb / 1024).toFixed(2)} MB`
-                        : `${payloadData.grandTotalKb} KB`)
-                    : `${payloadData.totalKb || 0} KB`}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: '700', color: '#64748B' }}>DUNG LƯỢNG VĂN BẢN</div>
-                <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#475569', marginTop: '0.15rem' }}>
-                  {payloadData.grandTotalTextKb !== undefined
-                    ? `${payloadData.grandTotalTextKb} KB`
-                    : (payloadData.totalTextKb !== undefined ? `${payloadData.totalTextKb} KB` : '0 KB')}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: '700', color: '#64748B' }}>DUNG LƯỢNG HÌNH ẢNH</div>
-                <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#7C3AED', marginTop: '0.15rem' }}>
-                  {payloadData.grandTotalImageKb !== undefined
-                    ? `${payloadData.grandTotalImageKb} KB`
-                    : (payloadData.totalImageKb !== undefined ? `${payloadData.totalImageKb} KB` : '0 KB')}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: '700', color: '#64748B' }}>SỐ KHOA ĐÃ NỘP</div>
-                <div style={{ fontSize: '1.3rem', fontWeight: '900', color: '#15803D', marginTop: '0.15rem' }}>
-                  {payloadData.submittedCount || 0}/{payloadData.totalDepartmentsCount || payloadData.departments?.length || 12}
-                </div>
-              </div>
+            <div className="db-grid db-day-metrics">
+              <Metric label="Tổng dung lượng ngày" value={<Bytes value={day.grandTotalBytes} />} Icon={FaDatabase} />
+              <Metric label="Dung lượng văn bản" value={<Bytes value={day.grandTotalTextBytes} />} />
+              <Metric label="Dung lượng hình ảnh" value={<Bytes value={day.grandTotalImageBytes} />} Icon={FaImage} tone="violet" />
+              <Metric label="Số khoa đã nộp" value={day.submittedCount + '/' + day.totalDepartmentsCount} tone="green" />
             </div>
-
-            {/* Department Breakdown Table */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '2px solid #E2E8F0', color: '#0F2C59' }}>
-                    <th style={{ padding: '0.65rem 0.85rem', width: '45px', textAlign: 'center', fontWeight: '800' }}>STT</th>
-                    <th style={{ padding: '0.65rem 0.85rem', fontWeight: '800' }}>KHOA / PHÒNG</th>
-                    <th style={{ padding: '0.65rem 0.85rem', textAlign: 'center', fontWeight: '800' }}>TRẠNG THÁI</th>
-                    <th style={{ padding: '0.65rem 0.85rem', textAlign: 'center', fontWeight: '800' }}>CA ĐẶC BIỆT</th>
-                    <th style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: '800' }}>TEXT (KB)</th>
-                    <th style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: '800' }}>HÌNH ẢNH (KB)</th>
-                    <th style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: '800' }}>TỔNG DUNG LƯỢNG</th>
-                    <th style={{ padding: '0.65rem 0.85rem', width: '160px', fontWeight: '800' }}>TỶ TRỌNG (%)</th>
-                  </tr>
-                </thead>
+            <div className="db-table-wrap">
+              <table className="db-table" aria-label="Dung lượng theo khoa">
+                <thead><tr>
+                  <th scope="col">Khoa / phòng</th><th scope="col">Trạng thái</th><th scope="col">Ca đặc biệt</th>
+                  <th scope="col">Văn bản</th><th scope="col">Hình ảnh</th><th scope="col">Tổng dung lượng</th><th scope="col">Tỷ trọng</th>
+                </tr></thead>
                 <tbody>
-                  {payloadData.departments.map((dept, idx) => {
-                    const totalDeptKb = dept.totalKb || 0;
-                    const hasLargePayload = totalDeptKb > 500;
-                    const hasMediumPayload = totalDeptKb > 100;
-                    const pct = dept.percentage || 0;
-
-                    return (
-                      <tr
-                        key={dept.departmentCode || idx}
-                        style={{
-                          borderBottom: '1px solid #F1F5F9',
-                          backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#FAFAFA'
-                        }}
-                      >
-                        <td style={{ padding: '0.65rem 0.85rem', color: '#94A3B8', fontWeight: '600', textAlign: 'center' }}>
-                          {idx + 1}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          <div style={{ fontWeight: '700', color: dept.submitted ? '#0F2C59' : '#94A3B8' }}>
-                            {dept.departmentName}
-                          </div>
-                          {dept.submitted && dept.doctorName && (
-                            <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '2px' }}>
-                              BS: {dept.doctorName}
-                            </div>
-                          )}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', textAlign: 'center' }}>
-                          {dept.submitted ? (
-                            <span style={{ backgroundColor: '#DCFCE7', color: '#065F46', padding: '0.15rem 0.5rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: '800' }}>
-                              ✓ Đã nộp
-                            </span>
-                          ) : (
-                            <span style={{ backgroundColor: '#F1F5F9', color: '#94A3B8', padding: '0.15rem 0.5rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: '700' }}>
-                              Chưa nộp
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', textAlign: 'center' }}>
-                          {dept.submitted ? (
-                            <span style={{ fontWeight: dept.totalCasesCount > 0 ? '700' : '400', color: dept.totalCasesCount > 0 ? '#1E40AF' : '#94A3B8' }}>
-                              {dept.totalCasesCount > 0 ? `${dept.totalCasesCount} ca` : '0 ca'}
-                            </span>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', color: '#475569' }}>
-                          {dept.submitted ? `${dept.textKb || 0} KB` : '0 KB'}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', color: (dept.imageKb || 0) > 0 ? '#7C3AED' : '#94A3B8', fontWeight: (dept.imageKb || 0) > 0 ? '700' : '400' }}>
-                          {dept.submitted ? `${dept.imageKb || 0} KB` : '0 KB'}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right' }}>
-                          {dept.submitted ? (
-                            <span style={{
-                              backgroundColor: hasLargePayload ? '#FEE2E2' : hasMediumPayload ? '#FEF3C7' : '#DBEAFE',
-                              color: hasLargePayload ? '#991B1B' : hasMediumPayload ? '#92400E' : '#1E40AF',
-                              fontWeight: '800',
-                              fontSize: '0.78rem',
-                              padding: '0.18rem 0.55rem',
-                              borderRadius: '6px'
-                            }}>
-                              {totalDeptKb >= 1024 ? `${(totalDeptKb / 1024).toFixed(1)} MB` : `${totalDeptKb} KB`}
-                            </span>
-                          ) : (
-                            <span style={{ color: '#CBD5E1', fontSize: '0.78rem' }}>0 KB</span>
-                          )}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          {dept.submitted && pct > 0 ? (
-                            <div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', fontWeight: '700', marginBottom: '2px', color: '#64748B' }}>
-                                <span>{pct}%</span>
-                              </div>
-                              <div style={{ height: '5px', backgroundColor: '#E2E8F0', borderRadius: '3px', overflow: 'hidden' }}>
-                                <div
-                                  style={{
-                                    height: '100%',
-                                    width: `${Math.min(pct, 100)}%`,
-                                    backgroundColor: hasLargePayload ? '#EF4444' : hasMediumPayload ? '#F59E0B' : '#3B82F6',
-                                    borderRadius: '3px'
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          ) : (
-                            <span style={{ color: '#CBD5E1', fontSize: '0.75rem' }}>—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {day.departments.map(dept => (
+                    <tr key={dept.departmentCode}>
+                      <th scope="row">{dept.departmentName}{dept.doctorName && <small>BS. {dept.doctorName}</small>}</th>
+                      <td><span className={`db-status db-status-${dept.status}`}>{statuses[dept.status] || 'Đã lưu'}</span></td>
+                      <td>{dept.totalCasesCount}</td>
+                      <td><Bytes value={dept.textBytes} /></td>
+                      <td className={dept.imageBytes > 0 ? 'db-image-bytes' : undefined}><Bytes value={dept.imageBytes} /></td>
+                      <td><strong><Bytes value={dept.totalBytes} /></strong></td>
+                      <td>{dept.totalBytes ? formatPercent(dept.totalBytes / day.grandTotalBytes * 100) : '—'}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           </>
         )}
-      </div>
+      </section>
 
-      {/* 5. MySQL Tables Detail Table (Hiển thị phía dưới Dung lượng báo cáo theo ngày) */}
-      {dbStats?.tables && dbStats.tables.length > 0 && (
-        <div style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '14px',
-          border: '1px solid #E2E8F0',
-          boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)',
-          overflow: 'hidden'
-        }}>
-          <div style={{ padding: '0.85rem 1.25rem', borderBottom: '1px solid #E2E8F0', display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: '800', fontSize: '0.88rem', color: '#0F2C59', textTransform: 'uppercase' }}>
-            <FaTable style={{ color: '#2563EB' }} /> Chi Tiết Kích Thước Các Bảng Dữ Liệu (MySQL)
-          </div>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
-              <thead>
-                <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '2px solid #E2E8F0', color: '#0F2C59' }}>
-                  <th style={{ padding: '0.65rem 1rem', fontWeight: '800' }}>TÊN BẢNG</th>
-                  <th style={{ padding: '0.65rem 1rem', fontWeight: '800', textAlign: 'center' }}>SỐ DÒNG</th>
-                  <th style={{ padding: '0.65rem 1rem', fontWeight: '800', textAlign: 'right' }}>DỮ LIỆU (KB)</th>
-                  <th style={{ padding: '0.65rem 1rem', fontWeight: '800', textAlign: 'right' }}>CHỈ MỤC INDEX</th>
-                  <th style={{ padding: '0.65rem 1rem', fontWeight: '800', textAlign: 'right' }}>TỔNG DUNG LƯỢNG</th>
-                </tr>
-              </thead>
+      {overview?.tables.length > 0 && (
+        <details className="db-panel db-schema">
+          <summary>Chi tiết MySQL · {number.format(overview.totalRows)} dòng trong {overview.tables.length} bảng</summary>
+          <p>Dung lượng cấp phát theo thống kê MySQL.</p>
+          <div className="db-table-wrap">
+            <table className="db-table" aria-label="Dung lượng cấp phát theo bảng">
+              <thead><tr><th scope="col">Bảng</th><th scope="col">Số dòng</th><th scope="col">Dữ liệu</th><th scope="col">Chỉ mục</th><th scope="col">Cấp phát</th></tr></thead>
               <tbody>
-                {dbStats.tables.map((t, idx) => (
-                  <tr
-                    key={t.tableName}
-                    style={{
-                      borderBottom: '1px solid #F1F5F9',
-                      backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#FAFAFA'
-                    }}
-                  >
-                    <td style={{ padding: '0.65rem 1rem', fontFamily: 'monospace', fontWeight: '700', color: '#0F2C59' }}>{t.tableName}</td>
-                    <td style={{ padding: '0.65rem 1rem', textAlign: 'center', fontWeight: '600' }}>{t.rowsCount?.toLocaleString() || 0}</td>
-                    <td style={{ padding: '0.65rem 1rem', textAlign: 'right', color: '#0284C7' }}>{t.dataSizeKb || '0'} KB</td>
-                    <td style={{ padding: '0.65rem 1rem', textAlign: 'right', color: '#64748B' }}>{t.indexSizeKb || '0'} KB</td>
-                    <td style={{ padding: '0.65rem 1rem', textAlign: 'right', fontWeight: '800', color: '#0F2C59' }}>{t.sizeKb ? `${t.sizeKb} KB` : `${t.sizeMb} MB`}</td>
+                {overview.tables.map(table => (
+                  <tr key={table.tableName}>
+                    <th scope="row"><code>{table.tableName}</code></th><td>{number.format(table.rowsCount)}</td>
+                    <td><Bytes value={table.dataBytes} /></td><td><Bytes value={table.indexBytes} /></td><td><Bytes value={table.sizeBytes} /></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
+        </details>
       )}
-
-    </div>
+    </section>
   );
-};
-
-export default DatabaseTab;
+}

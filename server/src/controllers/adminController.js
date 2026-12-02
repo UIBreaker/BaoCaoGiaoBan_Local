@@ -1,4 +1,4 @@
-const { statfsSync } = require('node:fs');
+const { getReportStorageByDay, getDayDepartmentStorage, getDiskStorage } = require('../services/reportStorageService');
 const { database, data: mysqlDataDir } = require('../../../lan-trial/config.cjs');
 const pool = require('../config/db');
 const bcrypt = require('bcryptjs');
@@ -290,314 +290,95 @@ const getReportCalendar = async (req, res, next) => {
   }
 };
 
+async function withStorageSnapshot(read) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    const data = await read(connection);
+    await connection.commit();
+    return data;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 const getDatabaseStats = async (req, res, next) => {
   try {
-    // Tự động làm mới thống kê InnoDB để cập nhật dung lượng ảnh và bản ghi mới tức thì
-    try {
-      await pool.query('ANALYZE TABLE death_cases, transfer_cases, critical_cases, surgery_cases, reports, users, staff_members');
-    } catch (analyzeErr) {
-      // Bỏ qua nếu môi trường DB không cho phép ANALYZE
-    }
+    const [physicalStorage, stats] = await Promise.all([
+      getDiskStorage(mysqlDataDir),
+      withStorageSnapshot(async connection => {
+        const days = await getReportStorageByDay(connection);
+        const reportStorage = days.reduce((total, day) => ({
+          reportCount: total.reportCount + day.reportCount,
+          textBytes: total.textBytes + day.textBytes,
+          imageBytes: total.imageBytes + day.imageBytes,
+          totalBytes: total.totalBytes + day.totalBytes
+        }), { reportCount: 0, textBytes: 0, imageBytes: 0, totalBytes: 0 });
 
-    const [tables] = await pool.query(
-      `SELECT 
-         table_name AS tableName, 
-         table_rows AS rowsCount,
-         ROUND(((data_length + index_length) / 1024 / 1024), 3) AS sizeMb,
-         ROUND(((data_length + index_length) / 1024), 2) AS sizeKb,
-         ROUND((data_length / 1024), 2) AS dataSizeKb,
-         ROUND((index_length / 1024), 2) AS indexSizeKb
-       FROM information_schema.TABLES 
-       WHERE table_schema = DATABASE()
-       ORDER BY (data_length + index_length) DESC`
-    );
-
-    // Lấy số dòng thực tế chính xác 100% cho từng bảng
-    const enhancedTables = await Promise.all(
-      tables.map(async (t) => {
-        let exactRows = parseInt(t.rowsCount, 10) || 0;
-        try {
-          // Thoát tên bảng an toàn
-          const validName = t.tableName.replace(/[^a-zA-Z0-9_]/g, '');
-          if (validName) {
-            const [cntRes] = await pool.query(`SELECT COUNT(*) AS total FROM \`${validName}\``);
-            if (cntRes && cntRes[0] && cntRes[0].total !== undefined) {
-              exactRows = Number(cntRes[0].total);
-            }
-          }
-        } catch (cntErr) {
-          // Dùng số ước tính từ information_schema nếu có lỗi
+        const [tableStats] = await connection.query(`
+          SELECT TABLE_NAME AS tableName, DATA_LENGTH AS dataBytes, INDEX_LENGTH AS indexBytes
+          FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+          ORDER BY (DATA_LENGTH + INDEX_LENGTH) DESC, TABLE_NAME`);
+        const tables = [];
+        for (const { tableName, dataBytes, indexBytes } of tableStats) {
+          const [[{ total }]] = await connection.query('SELECT COUNT(*) AS total FROM ??', [tableName]);
+          const sizeBytes = Number(dataBytes) + Number(indexBytes);
+          tables.push({ tableName, rowsCount: Number(total), dataBytes: Number(dataBytes), indexBytes: Number(indexBytes), sizeBytes });
         }
-
         return {
-          ...t,
-          rowsCount: exactRows
+          reportStorage, tables, totalRows: tables.reduce((sum, table) => sum + table.rowsCount, 0),
+          imageDays: days.filter(day => day.imageBytes > 0).map(({ date, imageBytes }) => ({ date, imageBytes }))
         };
       })
-    );
-
-    const hospitalDataSizeMb = enhancedTables.reduce((acc, t) => acc + (parseFloat(t.sizeMb) || 0), 0);
-    const totalRows = enhancedTables.reduce((acc, t) => acc + (parseInt(t.rowsCount, 10) || 0), 0);
-
-    const { bsize, blocks, bavail } = statfsSync(mysqlDataDir);
-    const maxLimitMb = Math.round(blocks * bsize / 1024 ** 2);
-    const freeSpaceMb = Math.round(bavail * bsize / 1024 ** 2);
-    const physicalUsedMb = maxLimitMb - freeSpaceMb;
-    const usagePercentage = Number((physicalUsedMb / maxLimitMb * 100).toFixed(1));
-
-    // Đánh giá mức độ an toàn theo tiêu chuẩn:
-    // < 70%: An toàn (Xanh lá), 70% - 85%: Cảnh báo (Cam/Vàng), > 85%: Nguy hiểm (Đỏ)
-    let statusLevel = 'safe';
-    let statusText = 'An toàn';
-    if (usagePercentage >= 85) {
-      statusLevel = 'danger';
-      statusText = 'Nguy hiểm (Nguy cơ đầy ổ đĩa làm gián đoạn hệ thống)';
-    } else if (usagePercentage >= 70) {
-      statusLevel = 'warning';
-      statusText = 'Cảnh báo (Dung lượng cao, cần theo dõi)';
-    } else {
-      statusText = 'An toàn (Đang hoạt động ổn định)';
-    }
-
-    res.json({
+    ]);
+    res.set('Cache-Control', 'no-store').json({
       success: true,
-      data: {
-        databaseName: database,
-        physicalStorage: {
-          usedMb: physicalUsedMb,
-          totalMb: maxLimitMb,
-          freeMb: freeSpaceMb,
-          usagePercentage,
-          statusLevel,
-          statusText
-        },
-        totalDataSizeMb: parseFloat(hospitalDataSizeMb.toFixed(3)),
-        totalRows,
-        maxLimitMb,
-        usagePercentage,
-        tablesCount: enhancedTables.length,
-        tables: enhancedTables
-      }
+      data: { databaseName: database, physicalStorage, ...stats }
     });
   } catch (error) {
     next(error);
   }
 };
 
-/**
- * API: GET /api/admin/reports-payload-size?date=YYYY-MM-DD
- * Tính toán dung lượng phát sinh chi tiết theo từng khoa trong ngày (Văn bản & Hình ảnh)
- */
 const getReportsPayloadSize = async (req, res, next) => {
+  const date = req.query.date;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    return res.status(400).json({ success: false, error: 'Ngày báo cáo phải theo định dạng YYYY-MM-DD và hợp lệ.' });
+  }
   try {
-    const date = req.query.date || req.params.date;
-    if (!date) {
-      return res.status(400).json({ success: false, error: 'Thiếu tham số ngày báo cáo (date=YYYY-MM-DD)' });
-    }
-
-    const [users] = await pool.execute(
-      "SELECT department_code, department_name FROM users WHERE role = 'department'"
-    );
-
-    const [reports] = await pool.execute(
-      `SELECT r.*, u.department_name 
-       FROM reports r
-       JOIN users u ON r.department_code = u.department_code
-       WHERE r.report_date = ?`,
-      [date]
-    );
-
-    const deptPayloads = [];
-    let grandTotalTextBytes = 0;
-    let grandTotalImageBytes = 0;
-
-    const reportIds = (reports || []).map(r => r.id);
-    const transfersByReportId = new Map();
-    const surgeriesByReportId = new Map();
-    const deathsByReportId = new Map();
-    const criticalsByReportId = new Map();
-
-    if (reportIds.length > 0) {
-      const placeholders = reportIds.map(() => '?').join(',');
-      const [
-        [allTransfers],
-        [allSurgeries],
-        [allDeaths],
-        [allCriticals]
-      ] = await Promise.all([
-        pool.query(`SELECT * FROM transfer_cases WHERE report_id IN (${placeholders})`, reportIds),
-        pool.query(`SELECT * FROM surgery_cases WHERE report_id IN (${placeholders})`, reportIds),
-        pool.query(`SELECT * FROM death_cases WHERE report_id IN (${placeholders})`, reportIds),
-        pool.query(`SELECT * FROM critical_cases WHERE report_id IN (${placeholders})`, reportIds)
-      ]);
-
-      (allTransfers || []).forEach(t => {
-        if (!transfersByReportId.has(t.report_id)) transfersByReportId.set(t.report_id, []);
-        transfersByReportId.get(t.report_id).push(t);
-      });
-      (allSurgeries || []).forEach(s => {
-        if (!surgeriesByReportId.has(s.report_id)) surgeriesByReportId.set(s.report_id, []);
-        surgeriesByReportId.get(s.report_id).push(s);
-      });
-      (allDeaths || []).forEach(d => {
-        if (!deathsByReportId.has(d.report_id)) deathsByReportId.set(d.report_id, []);
-        deathsByReportId.get(d.report_id).push(d);
-      });
-      (allCriticals || []).forEach(c => {
-        if (!criticalsByReportId.has(c.report_id)) criticalsByReportId.set(c.report_id, []);
-        criticalsByReportId.get(c.report_id).push(c);
-      });
-    }
-
-    for (const u of users) {
-      const report = reports.find(r => r.department_code === u.department_code);
-      if (!report) {
-        deptPayloads.push({
-          departmentCode: u.department_code,
-          departmentName: u.department_name,
-          submitted: false,
-          status: 'not_submitted',
-          doctorName: null,
-          nurseName: null,
-          transferCasesCount: 0,
-          surgeryCasesCount: 0,
-          deathCasesCount: 0,
-          criticalCasesCount: 0,
-          totalCasesCount: 0,
-          imagesCount: 0,
-          textBytes: 0,
-          imageBytes: 0,
-          totalBytes: 0,
-          textKb: 0,
-          imageKb: 0,
-          totalKb: 0,
-          totalMb: 0,
-          percentage: 0
-        });
-        continue;
-      }
-
-      // Read from O(1) in-memory maps instead of running DB queries in loop
-      const transferCases = transfersByReportId.get(report.id) || [];
-      const surgeryCases = surgeriesByReportId.get(report.id) || [];
-      const deathCases = deathsByReportId.get(report.id) || [];
-      const criticalCases = criticalsByReportId.get(report.id) || [];
-
-      let textBytes = 0;
-      let imageBytes = 0;
-      let imagesCount = 0;
-
-      // 1. Text from main report
-      const headerStr = JSON.stringify({
-        doctor_name: report.doctor_name,
-        nurse_name: report.nurse_name,
-        overtime_staff: report.overtime_staff,
-        room: report.room,
-        shift_time: report.shift_time,
-        status: report.status
-      });
-      textBytes += Buffer.byteLength(headerStr, 'utf8');
-      
-      if (report.report_data) {
-        const reportDataStr = typeof report.report_data === 'string' ? report.report_data : JSON.stringify(report.report_data);
-        textBytes += Buffer.byteLength(reportDataStr, 'utf8');
-      }
-
-      // Helper to process cases
-      const processCases = (casesList) => {
-        for (const c of casesList) {
-          const { images, image_url, imageUrl, ...textFields } = c;
-          textBytes += Buffer.byteLength(JSON.stringify(textFields), 'utf8');
-
-          const rawImages = images || image_url || imageUrl;
-          if (rawImages) {
-            let imgArr = [];
-            if (typeof rawImages === 'string') {
-              try {
-                imgArr = JSON.parse(rawImages);
-              } catch (e) {
-                imgArr = [rawImages];
-              }
-            } else if (Array.isArray(rawImages)) {
-              imgArr = rawImages;
-            }
-
-            for (const img of imgArr) {
-              imagesCount++;
-              if (typeof img === 'string') {
-                imageBytes += Buffer.byteLength(img, 'utf8');
-              } else if (typeof img === 'object' && img !== null) {
-                imageBytes += Buffer.byteLength(JSON.stringify(img), 'utf8');
-              }
-            }
-          }
+    const data = await withStorageSnapshot(async connection => {
+      const rows = await getDayDepartmentStorage(connection, date);
+      const [users] = await connection.query("SELECT department_code, department_name FROM users WHERE role = 'department' ORDER BY id");
+      const names = new Map(OFFICIAL_DEPARTMENTS.map(dept => [dept.code, dept.name]));
+      const byDepartment = new Map(rows.map(row => [row.departmentCode, row]));
+      for (const user of users) {
+        if (byDepartment.has(user.department_code) && !names.has(user.department_code)) {
+          names.set(user.department_code, user.department_name);
         }
-      };
-
-      processCases(transferCases || []);
-      processCases(surgeryCases || []);
-      processCases(deathCases || []);
-      processCases(criticalCases || []);
-
-      const totalDeptBytes = textBytes + imageBytes;
-      grandTotalTextBytes += textBytes;
-      grandTotalImageBytes += imageBytes;
-
-      deptPayloads.push({
-        departmentCode: u.department_code,
-        departmentName: u.department_name,
-        submitted: true,
-        status: report.status || 'submitted',
-        doctorName: report.doctor_name,
-        nurseName: report.nurse_name,
-        transferCasesCount: (transferCases || []).length,
-        surgeryCasesCount: (surgeryCases || []).length,
-        deathCasesCount: (deathCases || []).length,
-        criticalCasesCount: (criticalCases || []).length,
-        totalCasesCount: (transferCases || []).length + (surgeryCases || []).length + (deathCases || []).length + (criticalCases || []).length,
-        imagesCount,
-        textBytes,
-        imageBytes,
-        totalBytes: totalDeptBytes,
-        textKb: parseFloat((textBytes / 1024).toFixed(2)),
-        imageKb: parseFloat((imageBytes / 1024).toFixed(2)),
-        totalKb: parseFloat((totalDeptBytes / 1024).toFixed(2)),
-        totalMb: parseFloat((totalDeptBytes / 1024 / 1024).toFixed(3)),
-        percentage: 0
-      });
-    }
-
-    const grandTotalBytes = grandTotalTextBytes + grandTotalImageBytes;
-
-    // Calculate percentage
-    deptPayloads.forEach(d => {
-      d.percentage = grandTotalBytes > 0 ? parseFloat(((d.totalBytes / grandTotalBytes) * 100).toFixed(1)) : 0;
-    });
-
-    // Sort: submitted first (sorted by totalBytes desc), then not submitted (by official sequence)
-    deptPayloads.sort((a, b) => {
-      if (a.submitted && !b.submitted) return -1;
-      if (!a.submitted && b.submitted) return 1;
-      if (a.submitted && b.submitted) return b.totalBytes - a.totalBytes;
-      const idxA = DEPARTMENT_ORDER.indexOf(a.departmentCode);
-      const idxB = DEPARTMENT_ORDER.indexOf(b.departmentCode);
-      return (idxA !== -1 ? idxA : 999) - (idxB !== -1 ? idxB : 999);
-    });
-
-    res.json({
-      success: true,
-      data: {
-        date,
-        grandTotalBytes,
-        grandTotalKb: parseFloat((grandTotalBytes / 1024).toFixed(2)),
-        grandTotalMb: parseFloat((grandTotalBytes / 1024 / 1024).toFixed(3)),
-        grandTotalTextKb: parseFloat((grandTotalTextBytes / 1024).toFixed(2)),
-        grandTotalImageKb: parseFloat((grandTotalImageBytes / 1024).toFixed(2)),
-        submittedCount: deptPayloads.filter(d => d.submitted).length,
-        totalDepartmentsCount: users.length,
-        departments: deptPayloads
       }
+      for (const row of rows) {
+        if (!names.has(row.departmentCode)) names.set(row.departmentCode, row.departmentCode);
+      }
+
+      const departments = Array.from(names, ([departmentCode, departmentName]) => ({
+        departmentCode, departmentName, status: 'not_submitted', doctorName: null,
+        textBytes: 0, imageBytes: 0, totalBytes: 0, totalCasesCount: 0,
+        ...byDepartment.get(departmentCode)
+      })).sort((a, b) => b.totalBytes - a.totalBytes);
+      const totals = rows.reduce((sum, row) => ({
+        grandTotalTextBytes: sum.grandTotalTextBytes + row.textBytes,
+        grandTotalImageBytes: sum.grandTotalImageBytes + row.imageBytes,
+        grandTotalBytes: sum.grandTotalBytes + row.totalBytes,
+        submittedCount: sum.submittedCount + Number(row.status === 'submitted')
+      }), { grandTotalTextBytes: 0, grandTotalImageBytes: 0, grandTotalBytes: 0, submittedCount: 0 });
+
+      return { date, departments, totalDepartmentsCount: departments.length, ...totals };
     });
+    res.set('Cache-Control', 'no-store').json({ success: true, data });
   } catch (error) {
     next(error);
   }

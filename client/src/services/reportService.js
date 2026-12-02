@@ -44,11 +44,11 @@ const reportService = {
     return response.data;
   },
   getDatabaseStats: async () => {
-    const response = await api.get('/admin/database-stats');
+    const response = await api.get('/admin/database-stats', { useCache: false });
     return response.data;
   },
   getReportsPayloadSize: async (date) => {
-    const response = await api.get(`/admin/reports-payload-size?date=${date}`);
+    const response = await api.get('/admin/reports-payload-size', { params: { date }, useCache: false });
     return response.data;
   },
   exportHospitalReportExcel: async (date) => {

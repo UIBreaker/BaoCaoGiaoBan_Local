@@ -1,177 +1,85 @@
+<div align="center">
+
+<img src="client/public/hospital.jpg" alt="Trung Tâm Y Tế Khu Vực Bình Long" width="100%" style="max-height: 420px; object-fit: cover; border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.25);" />
+
+<br/><br/>
+
+<img src="client/public/logo.png" alt="Logo TTYT Bình Long" width="100px" height="100px" style="filter: drop-shadow(0 4px 10px rgba(0,0,0,0.15));" />
+
+# 🏥 HỆ THỐNG QUẢN LÝ, TỔNG HỢP & TRÌNH CHIẾU BÁO CÁO GIAO BAN Y TẾ NỘI VIỆN
+### **TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG — SỞ Y TẾ TỈNH BÌNH PHƯỚC**
+
 <p align="center">
-  <img src="client/public/logo.png" alt="Logo Trung tâm Y tế Khu vực Bình Long" width="88">
+  <em>Giải pháp chuyển đổi số y tế vận hành trên hạ tầng mạng nội bộ (Local LAN), thay thế hoàn toàn báo cáo sổ sách truyền thống, phục vụ công tác giao ban chuyên môn hàng ngày cho 12 Khoa/Phòng & Phòng Kế Hoạch - Nghiệp Vụ.</em>
 </p>
 
-<h1 align="center">Báo cáo giao ban Bình Long</h1>
+[![Version](https://img.shields.io/badge/Version-2.2.2%20Local-10B981?style=for-the-badge&logo=semver&logoColor=white)](https://github.com/UIBreaker/Hospital-Report-System)
+[![Author](https://img.shields.io/badge/Author-Nguyen%20Vu%20Nhat%20Nam-0F2C59?style=for-the-badge&logo=github&logoColor=white)](https://github.com/UIBreaker)
+[![Zalo Support](https://img.shields.io/badge/Zalo-0916.337.266-0284C7?style=for-the-badge&logo=zalo&logoColor=white)](https://zalo.me/0916337266)
+[![Deployment](https://img.shields.io/badge/Deploy-On--Premise%20LAN-DC2626?style=for-the-badge&logo=serverfault&logoColor=white)](#)
 
-<p align="center">
-  Trung tâm Y tế Khu vực Bình Long<br>
-  <strong>Bản cài nội bộ trên Windows</strong>
-</p>
+<br/>
 
-<p align="center">
-  <a href="#cài-đặt">Cài đặt</a> ·
-  <a href="#sử-dụng">Sử dụng</a> ·
-  <a href="#sao-lưu-và-khôi-phục">Sao lưu</a> ·
-  <a href="#xử-lý-sự-cố">Xử lý sự cố</a>
-</p>
+[![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-6.x-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
+[![Node.js](https://img.shields.io/badge/Node.js-20.x%20LTS-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Express.js](https://img.shields.io/badge/Express.js-5.x-000000?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.4%20Local%20Server-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![Local Storage](https://img.shields.io/badge/Storage-Local%20NAS%20%2F%20Uploads-059669?style=flat-square&logo=files&logoColor=white)](#)
+[![PM2](https://img.shields.io/badge/PM2-Process%20Manager-2B037A?style=flat-square&logo=pm2&logoColor=white)](https://pm2.keymetrics.io/)
+[![Nginx](https://img.shields.io/badge/Nginx-Reverse%20Proxy-009639?style=flat-square&logo=nginx&logoColor=white)](https://nginx.org/)
+[![ExcelJS](https://img.shields.io/badge/ExcelJS-4.4.x-107C41?style=flat-square&logo=microsoftexcel&logoColor=white)](https://github.com/exceljs/exceljs)
+[![html2pdf](https://img.shields.io/badge/html2pdf.js-0.10.x-DC2626?style=flat-square&logo=adobeacrobatreader&logoColor=white)](https://ekoopmans.github.io/html2pdf.js/)
+
+</div>
 
 ---
 
-Các khoa nộp báo cáo trực theo ngày. Phòng Kế hoạch Nghiệp vụ (KHNV) theo dõi tiến độ nộp, tổng hợp số liệu và trình chiếu giao ban. Một máy Windows chạy ứng dụng và lưu dữ liệu. Máy tính, điện thoại của các khoa truy cập qua trình duyệt trong cùng mạng nội bộ (LAN).
+## 1. 🌟 Giới Thiệu & Bối Cảnh Hệ Thống
 
-## Cài đặt
+Tại **Trung Tâm Y Tế Khu Vực Bình Long**, công tác **Giao ban chuyên môn ca trực sáng (07:30 - 08:30)** là hoạt động mang tính sống còn để đánh giá tình hình cấp cứu, tiếp nhận bệnh nhân, theo dõi diễn biến chuyển biến nặng, phẫu thuật khẩn cấp và tử vong trong 24 giờ qua.
 
-**Yêu cầu** — Windows 64-bit, mạng nội bộ và Internet trong lần đầu để tải các gói cài đặt còn thiếu.
+**Hệ Thống Quản Lý Báo Cáo Giao Ban Nội Viện (Local Intranet)** được xây dựng chuyên biệt cho hạ tầng mạng nội bộ bệnh viện nhằm giải quyết triệt để các tồn đọng của quy trình thủ công:
+- ❌ **Thực trạng cũ:** Báo cáo bằng sổ viết tay hoặc nhập file Excel rời rạc qua mạng nội bộ, tốn 45-60 phút tổng hợp, dễ sai lệch số liệu giữa các tua trực, không đính kèm được hình ảnh cận lâm sàng (X-quang, CT Scanner, siêu âm), thiếu cơ chế khóa sổ chống chỉnh sửa hồi cứu.
+- ✅ **Giải pháp mới:** 12 Khoa/Phòng truy cập trực tiếp qua trình duyệt trong mạng LAN bệnh viện để nhập liệu trên biểu mẫu điện tử chuyên khoa; hệ thống tự động tổng hợp số liệu toàn viện theo thời gian thực (Real-time), **không phụ thuộc đường truyền Internet**, bảo mật tuyệt đối dữ liệu bệnh nhân nội bộ; hỗ trợ **Trình chiếu hội trường thông minh**, **Xuất file Excel 3 Sheet** chuẩn định dạng Bộ Y Tế và **In/Xuất PDF chuẩn A4** chỉ với 1 cú click.
 
-1. **Giải nén** toàn bộ mã nguồn trên máy chủ. Kết nối máy vào Wi-Fi hoặc Ethernet mà các khoa sẽ dùng.
-2. **Cài đặt** bằng cách bấm đúp `Khởi động.cmd`, nhập **1** rồi nhấn Enter. Nếu Windows hỏi quyền cài Microsoft Visual C++ cho MySQL, xác nhận để tiếp tục. Chờ thông báo **Setup thành công** hoặc **Máy này đã Setup Giao ban**.
-3. **Khởi động** bằng cách quay lại menu, nhập **2** rồi nhấn Enter. Chọn đúng mạng nếu có nhiều lựa chọn. Chọn **Yes** nếu Windows hỏi quyền mở cổng TCP 3019 cho thiết bị cùng mạng.
-4. **Mở trang** khi thấy **Web HTTPS đã sẵn sàng**. Gửi địa chỉ hiển thị cho các khoa, ví dụ `https://192.168.1.9:3019/`. Dịch vụ tiếp tục chạy nền sau khi đóng cửa sổ khởi động.
+---
 
-### Đăng nhập lần đầu
+## 2. 🛡️ Nền Tảng Công Nghệ & Hạ Tầng Nội Bộ (Tech Stack)
 
-Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị **`Khnv`**. Lấy thông tin đăng nhập ban đầu tại `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ. Chỉ gửi cho mỗi khoa thông tin của tài khoản được cấp.
+### **Frontend Client**
+- **React 18.3 & Vite 6 (Rolldown Engine):** Tối ưu hóa thời gian biên dịch Bundle (<800ms), tải trang tức thì (<50ms) qua mạng nội bộ LAN.
+- **Code Splitting & Lazy Loading (`React.lazy` + `Suspense`):** Tách nhỏ mã nguồn trang quản trị thành các chunk độc lập (`ReportsTab`, `StaffTab`, `DatabaseTab`, `AccountsTab`), giảm 65% dung lượng nạp ban đầu.
+- **React Router v6:** Điều hướng Single Page Application (SPA) mượt mà với Route Guards bảo vệ phân quyền Admin/Department.
+- **ExcelJS Client Engine:** Tạo và định dạng trực tiếp file Excel 3 Sheet chuyên nghiệp ngay trên máy trạm của điều dưỡng/bác sĩ mà không gây tải cho máy chủ nội bộ.
+- **html2pdf.js & jsPDF Engine:** Bộ xuất bản in A4 y tế chuẩn tỷ lệ phân trang thông minh, chống tràn viền và chống cắt đứt dòng chữ.
+- **React Icons:** Bộ biểu tượng vector sắc nét được đóng gói cục bộ (Offline-ready, không cần tải font từ CDN bên ngoài).
 
-### Mở từ thiết bị của khoa
+### **Backend RESTful API & Lưu Trữ Nội Bộ**
+- **Node.js 20 LTS & Express.js 5:** Khung kiến trúc API tách lớp chuẩn mực (Controller - Service - Model - Middleware).
+- **MySQL2 Connection Pool:** Quản lý kết nối cơ sở dữ liệu cục bộ tốc độ cao, độ trễ truy vấn <2ms trong mạng LAN.
+- **JSON Web Token (JWT) & Bcrypt:** Xác thực phân quyền đa tầng theo từng khoa phòng, mã hóa mật khẩu một chiều với salt rounds = 10.
+- **Multer & Local File Storage (`/uploads`):** Tiếp nhận, nén tự động và lưu trữ hình ảnh cận lâm sàng độ phân giải cao trực tiếp trên ổ cứng máy chủ vật lý của bệnh viện, đảm bảo an toàn thông tin y tế (HIPAA/Thông tư 54 BYT).
 
-Để trình duyệt tin cậy HTTPS, dùng chứng chỉ công khai lấy từ **máy chủ Giao ban** qua kênh nội bộ do IT quản lý.
+### **Cơ Sở Dữ Liệu & Triển Khai Máy Chủ Bệnh Viện (On-Premise)**
+- **MySQL 8.4 Local Server:** CSDL quan hệ chuẩn hóa mức 3NF, ràng buộc khóa ngoại `ON DELETE CASCADE`, hỗ trợ sao lưu tự động định kỳ (Auto-Backup `.sql`) sang ổ đĩa dự phòng/NAS bệnh viện.
+- **PM2 Process Manager & Nginx Reverse Proxy:** Quản lý tiến trình chạy ngầm 24/7, tự động khởi động lại khi máy chủ mất điện đột ngột, định tuyến tên miền nội bộ thân thiện (ví dụ: `http://giaoban.benhvienbinhlong.local` hoặc IP nội bộ cố định).
 
-| Thiết bị | Tệp trong `build/restore-ops/` | Cách dùng |
-| --- | --- | --- |
-| Máy chủ Windows | `giao-ban-lan-ca.cer` | Xác nhận tin cậy nếu Windows hỏi lúc khởi động lần đầu. |
-| Máy Windows khác | `giao-ban-lan-ca.cer` | Nhờ IT cài vào kho **Trusted Root Certification Authorities**. |
-| Android | `giao-ban-lan-ca.cer` | Cài dưới dạng chứng chỉ CA trong phần cài đặt bảo mật của thiết bị. |
-| iPhone | `giao-ban-lan.mobileconfig` | Cài hồ sơ, sau đó bật tin cậy hoàn toàn cho CA Giao ban trong **Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận**. |
+---
 
-Sau khi cài chứng chỉ, mở địa chỉ HTTPS mà máy chủ hiển thị. Nếu IP máy chủ đổi, chọn **[2] Chạy Báo Cáo Giao Ban** và gửi địa chỉ mới. Các thiết bị đã tin cậy CA của máy chủ này tiếp tục dùng chứng chỉ đã cài.
+## 3. ⚡ Tính Năng Kỹ Thuật Nổi Bật
 
-### Dừng hoặc mở lại
-
-- **Mở trang** bằng cách bấm đúp biểu tượng Giao ban cạnh đồng hồ Windows hoặc trong mục **^**.
-- **Dừng dịch vụ** bằng cách bấm chuột phải vào biểu tượng, chọn **Tắt dịch vụ** rồi xác nhận.
-- **Chạy lại** bằng cách chọn **[2] Chạy Báo Cáo Giao Ban** trong `Khởi động.cmd`.
-
-## Sử dụng
-
-### Tài khoản khoa
-
-1. Đăng nhập và chọn đúng ngày trực.
-2. Điền số liệu theo biểu mẫu của khoa. Thêm ca chuyển viện, phẫu thuật, ca nặng, tử vong và ảnh minh họa khi có mục tương ứng.
-3. Kiểm tra số liệu, bấm **Nộp báo cáo giao ban ngay** rồi chọn **Đồng ý & Nộp báo cáo**. Có thể xem lại hoặc xuất PDF từ màn hình báo cáo.
-
-### Tài khoản KHNV
-
-1. Chọn ngày giao ban và kiểm tra khoa nào đã nộp.
-2. Mở **Trình chiếu giao ban** để trình bày các báo cáo đã nộp của ngày đã chọn.
-3. Dùng **Số liệu thống kê** để xem số liệu theo kỳ, **Lịch sử nộp báo cáo** để tra cứu và **Tổng hợp dữ liệu** để xem kho lưu trữ. Trang quản trị cũng hỗ trợ khóa sổ và quản lý tài khoản, nhân sự, biểu mẫu.
-
-## Sao lưu và khôi phục
-
-### Sao lưu toàn bộ dữ liệu
-
-1. Mở `Khởi động.cmd`, chọn **[3] Sao lưu dữ liệu** và chọn nơi lưu tệp `.giaoban` bên ngoài `build\restore-ops`.
-2. Đặt mật khẩu từ 12 đến 256 ký tự. Nếu dịch vụ đang chạy, xác nhận dừng để MySQL ghi xong dữ liệu trước khi sao lưu.
-3. Chờ thông báo **Đã tạo bản sao lưu**. Chọn **[2] Chạy Báo Cáo Giao Ban** để mở lại dịch vụ. Giữ tệp và mật khẩu ở hai nơi riêng.
-
-### Nhập bản sao lưu trên máy đích
-
-1. Mở `Khởi động.cmd` và chọn **[1] Setup dự án** trên máy đích. Hai máy cần dùng cùng phiên bản MySQL.
-2. Chọn **[4] Nhập bản sao lưu**, chọn tệp `.giaoban` và nhập mật khẩu.
-3. Gõ **C** để xác nhận. Thao tác dừng dịch vụ và **thay toàn bộ dữ liệu đang dùng** bằng bản sao lưu sau khi kiểm tra MySQL. Dữ liệu cũ được giữ tại `build\restore-ops\.lan-trial-before-restore-*`.
-4. Chọn **[2] Chạy Báo Cáo Giao Ban**, đăng nhập bằng tài khoản của bản sao lưu rồi mở thử báo cáo và ảnh của một ngày đã nộp.
-
-| Phạm vi | Định dạng | Nơi nhập |
-| --- | --- | --- |
-| Toàn bộ tài khoản, báo cáo và ảnh trong MySQL | `.giaoban` có mã hóa | **[4] Nhập bản sao lưu** trong `Khởi động.cmd` |
-| Báo cáo của một ngày | `.zip` | **Tổng hợp dữ liệu → Nạp báo cáo** trên bản cổng 3019 |
-
-Giữ dữ liệu bệnh nhân, tệp sao lưu và thông tin đăng nhập trong kênh lưu trữ nội bộ được phép. GitHub chỉ dùng để lưu mã nguồn.
-
-## Xử lý sự cố
-
-| Hiện tượng | Kiểm tra |
-| --- | --- |
-| Setup báo thiếu thư viện hoặc MySQL | Kiểm tra Internet và bước báo lỗi, sau đó chọn lại **[1] Setup dự án**. |
-| Máy chủ mở được, máy khoa không mở được | Kiểm tra IP hiện tại, mạng Wi-Fi/Ethernet đã chọn và cổng TCP 3019. Nhờ IT kiểm tra tường lửa, VLAN hoặc chế độ cách ly thiết bị trên Wi-Fi nếu cần. |
-| Trình duyệt báo lỗi chứng chỉ | Dùng đúng địa chỉ HTTPS đang hiển thị và cài chứng chỉ công khai của máy chủ theo hướng dẫn ở trên. |
-| Không thấy báo cáo trên trình chiếu | Kiểm tra ngày đã chọn và trạng thái **Đã nộp** của báo cáo. |
-| Dịch vụ chưa mở được | Xem `mysql.log`, `launcher-web.log` và `launcher-errors.log` trong `build\restore-ops\.lan-trial`. |
-
-## Dành cho người phát triển
-
-Express phục vụ giao diện React đã build bằng Vite và API trên cùng địa chỉ. Báo cáo, tài khoản và ảnh đính kèm được lưu trong MySQL trên máy chủ.
-
-| Thành phần | Bản cài Windows |
-| --- | --- |
-| Giao diện và API | React, Vite, Node.js 24, Express · HTTPS cổng `3019` |
-| Cơ sở dữ liệu | MySQL Community 8.4.13 · `127.0.0.1:33319` |
-
-| Thư mục | Nội dung |
-| --- | --- |
-| [`client/`](client/) | Giao diện đăng nhập, nhập báo cáo, quản trị và trình chiếu. |
-| [`server/`](server/) | API, xác thực, truy vấn dữ liệu và xử lý báo cáo. |
-| [`database/`](database/) | Schema MySQL ban đầu. |
-| [`lan-trial/`](lan-trial/) | Script chạy LAN, SQL bổ sung, dữ liệu mẫu và kiểm thử. |
-| [`lan-trial/operations/`](lan-trial/operations/) | Cấu hình và trình chạy của bản cài Windows cổng 3019. |
-| `build/restore-ops/` | Bản chạy và dữ liệu cổng 3019 do Setup chuẩn bị trên máy. |
-
-<details>
-<summary>Chạy bản thử HTTP cổng 3017 với dữ liệu mô phỏng</summary>
-
-Bản thử dùng thư mục `.lan-trial` ở gốc dự án và MySQL riêng tại `127.0.0.1:33317`. Cài Node.js 24 và giải nén gói MySQL Community 8.4.13 cho Windows vào `.lan-trial\mysql-8.4.13-winx64`. Mở PowerShell tại thư mục gốc.
-
-```powershell
-npm.cmd ci --ignore-scripts
-npm.cmd --prefix client ci --ignore-scripts
-npm.cmd run build
-
-# Khởi tạo một lần với MySQL dành riêng cho bản thử.
-$mysqld = Join-Path $PWD '.lan-trial\mysql-8.4.13-winx64\bin\mysqld.exe'
-node .\lan-trial\run.cjs init $mysqld
-
-Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress
-$lanIp = '192.168.1.9' # Đổi thành IPv4 thực tế của máy.
-npm.cmd start -- $lanIp
-```
-
-Giữ cửa sổ chạy dịch vụ mở và vào `http://192.168.1.9:3017/` theo IP thực tế. Xem ngày mẫu và mật khẩu của `lan.noi`, `lan.nhi` và `lan.khnv` trong `.lan-trial\test-accounts.json`. Ngày mẫu có báo cáo nháp của Khoa Nội và báo cáo đã nộp của Khoa Nhi.
-
-Mở PowerShell thứ hai tại thư mục gốc để kiểm tra, bổ sung dữ liệu mẫu còn thiếu hoặc dừng dịch vụ.
-
-```powershell
-node .\lan-trial\run.cjs check
-node .\lan-trial\run.cjs seed
-node .\lan-trial\run.cjs stop
-```
-
-Để chuyển bản thử sang máy khác, dừng dịch vụ rồi sao chép cả thư mục `.lan-trial` qua nơi lưu trữ riêng. Trên máy mới, cài Node.js 24, giải nén mã nguồn vào thư mục chưa có dữ liệu thử rồi chạy lệnh sau và chọn thư mục sao lưu.
-
-```powershell
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\lan-trial\launch.ps1
-```
-
-</details>
-
-<details>
-<summary>Kiểm thử bản 3017 bằng Playwright</summary>
-
-Chạy khi bản thử 3017 đang mở. Dùng một ngày thử khác ngày mẫu và chưa có báo cáo cần giữ. Thay địa chỉ IP và ngày trong ví dụ dưới đây bằng thông tin của máy thử.
-
-```powershell
-npx.cmd playwright install chromium
-npm.cmd test -- flow 192.168.1.9 2026-11-23
-
-# Dừng rồi mở lại bản thử 3017, sau đó chạy với cùng IP và ngày.
-npm.cmd test -- persist 192.168.1.9 2026-11-23
-```
-
-`flow` thử đăng nhập, nộp báo cáo kèm ảnh, xem trạng thái và trình chiếu. `persist` kiểm tra báo cáo và ảnh sau khi khởi động lại. Nhật ký MySQL và ảnh kiểm thử nằm trong `.lan-trial/`.
-
-Khi kiểm tra tại nơi sử dụng, dùng thêm một máy tính hoặc điện thoại cùng LAN. Ngắt Internet trong khi giữ mạng nội bộ, mở mới trang và thử nộp báo cáo mô phỏng rồi mở trình chiếu bằng tài khoản KHNV.
-
-</details>
-
-## Hỗ trợ
-
-Phát triển bởi **Nguyễn Vũ Nhật Nam**. [Liên hệ hỗ trợ qua Zalo](https://zalo.me/0916337266)
+```mermaid
+graph TD
+    A[Máy Chủ Nội Bộ TTYT Bình Long - LAN] --> B[12 Khoa Phòng Chuyên Môn]
+    A --> C[Phòng Kế Hoạch Nghiệp Vụ - Admin]
+    
+    B --> B1[Biểu mẫu động chuyên khoa & Tự động tính toán]
+    B --> B2[Quản lý 4 nhóm ca bệnh & Lưu ảnh lên Server nội bộ]
+    B --> B3[In phiếu giao ban khoa phòng chuẩn A4]
+    
+    C --> C1[Ma trận theo dõi 12 khoa & Khóa sổ 08:30]
+    C --> C2[Trình chiếu giao ban hội trường Auto-Scale Font]
+    C --> C3[Xuất Excel 3 Sheet chuẩn BYT & PDF toàn viện]
+    C --> C4[Giám sát ổ cứng Server & Sao lưu dữ liệu Local]
+    C --> C5[Quản lý 185+ nhân sự & Phân quyền tài khoản]

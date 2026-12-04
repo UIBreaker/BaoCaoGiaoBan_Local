@@ -26,7 +26,7 @@ function Write-GiaoBanComplete([string] $label) {
 function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
     $actions = @{
         '1' = @{ Title = 'Setup dự án'; Command = '-Setup'; Description = 'Cài thành phần và chuẩn bị MySQL.' }
-        '2' = @{ Title = 'Chạy Báo Cáo Giao Ban'; Command = '-Start'; Description = 'Bật dịch vụ trên LAN và mở trình duyệt.' }
+        '2' = @{ Title = 'Chạy Báo Cáo Giao Ban'; Command = '-Start'; Description = 'Bật dịch vụ, mở trình duyệt và hiện cách giữ IP.' }
         '3' = @{ Title = 'Sao lưu dữ liệu'; Command = '-Backup'; Description = 'Tạo bản sao .giaoban có mã hóa.' }
         '4' = @{ Title = 'Nhập bản sao lưu'; Command = '-RestoreBackup'; Description = 'Kiểm tra tệp .giaoban trước khi thay dữ liệu.' }
     }

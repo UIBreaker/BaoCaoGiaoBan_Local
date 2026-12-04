@@ -29,6 +29,8 @@ Các khoa nộp báo cáo trực theo ngày. Phòng Kế hoạch Nghiệp vụ (
 3. **Khởi động** bằng cách quay lại menu, nhập **2** rồi nhấn Enter. Chọn đúng mạng nếu có nhiều lựa chọn. Chọn **Yes** nếu Windows hỏi quyền mở cổng TCP 3019 cho thiết bị cùng mạng.
 4. **Mở trang** khi thấy **Web HTTPS đã sẵn sàng**. Gửi địa chỉ hiển thị cho các khoa, ví dụ `https://192.168.1.9:3019/`. Dịch vụ tiếp tục chạy nền sau khi đóng cửa sổ khởi động.
 
+Mục **[2]** hiện thêm IP, địa chỉ MAC và thông tin thiết bị cấp DHCP của mạng đã chọn. Dùng các giá trị này để tạo **DHCP Reservation** trên router nếu muốn giữ nguyên địa chỉ sau khi khởi động lại máy chủ.
+
 ### Đăng nhập lần đầu
 
 Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị **`Khnv`**. Lấy thông tin đăng nhập ban đầu tại `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ. Chỉ gửi cho mỗi khoa thông tin của tài khoản được cấp.

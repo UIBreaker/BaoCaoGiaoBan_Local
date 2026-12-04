@@ -245,6 +245,7 @@ function Open-RestoredReport {
     Start-Process $url
     Write-GiaoBanComplete 'Web HTTPS đã sẵn sàng'
     Write-Host 'Dịch vụ chạy nền. Dùng biểu tượng Giao ban cạnh đồng hồ hoặc trong mục ^ để dừng.'
+    Write-RestoreDhcpGuide $network
 }
 
 if ($Menu) {

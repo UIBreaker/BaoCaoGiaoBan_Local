@@ -4,7 +4,13 @@ function Get-RestoreLanAddresses {
     foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
         foreach ($address in Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue) {
             if (!$address.SkipAsSource -and $address.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
-                [pscustomobject]@{ Interface = $adapter.Name; Id = [guid] $adapter.InterfaceGuid; Address = $address.IPAddress }
+                [pscustomobject]@{
+                    Interface = $adapter.Name
+                    Id = [guid] $adapter.InterfaceGuid
+                    Index = $adapter.ifIndex
+                    Mac = $adapter.MacAddress
+                    Address = $address.IPAddress
+                }
             }
         }
     }
@@ -25,6 +31,33 @@ function Select-RestoreLanAddress {
         if (!$answer) { throw 'Chưa chọn mạng LAN.' }
     } until ([int]::TryParse($answer, [ref] $number) -and $number -ge 1 -and $number -le $addresses.Count)
     return $addresses[$number - 1]
+}
+
+function Write-RestoreDhcpGuide($network) {
+    $config = $null
+    try {
+        $config = Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration `
+            -Filter ('InterfaceIndex = {0} AND IPEnabled = TRUE' -f [int] $network.Index) -OperationTimeoutSec 3 -ErrorAction Stop |
+            Select-Object -First 1
+    } catch {
+        # Network details are optional for showing the guide.
+    }
+    $gateway = $config.DefaultIPGateway | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+    $mac = if ($network.Mac) { $network.Mac } elseif ($config.MACAddress) { $config.MACAddress } else { 'Xem Physical Address trong ipconfig /all' }
+    $management = if ($gateway) { $gateway } else { 'Xem Default Gateway trong ipconfig /all' }
+
+    Write-Host ''
+    Write-Host '  GIỮ IP CHO MÁY CHỦ · DHCP RESERVATION' -ForegroundColor Cyan
+    Write-Host "  IP cần giữ       $($network.Address)"
+    Write-Host "  MAC $($network.Interface)       $mac"
+    Write-Host "  Địa chỉ router   $management"
+    if ($config.DHCPServer -and $config.DHCPServer -ne '255.255.255.255') {
+        Write-Host "  Máy cấp DHCP     $($config.DHCPServer)"
+    }
+    Write-Host '  1. Nếu Wi-Fi dùng MAC ngẫu nhiên, tắt tùy chọn đó cho mạng này rồi chạy [2] để lấy lại MAC.' -ForegroundColor Gray
+    Write-Host '  2. Đăng nhập thiết bị cấp DHCP. Vào DHCP Server → Address Reservation (hoặc Static DHCP).' -ForegroundColor Gray
+    Write-Host '  3. Thêm MAC và IP ở trên rồi lưu. Trên Windows, dùng chế độ IP tự động (DHCP).' -ForegroundColor Gray
+    Write-Host '  4. Khi có thể khởi động lại máy, chạy [2] và kiểm tra địa chỉ Giao ban vẫn giữ nguyên.' -ForegroundColor Gray
 }
 
 function Update-RestoreCertificate([string] $restore, [string] $ip) {

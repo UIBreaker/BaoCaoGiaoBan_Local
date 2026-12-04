@@ -1,12 +1,16 @@
 ﻿$backupCrypto = Join-Path $PSScriptRoot 'backup-crypto.cjs'
 $verifyRunner = Join-Path $PSScriptRoot 'operations\run.cjs'
 
+function New-OperationsPrivateDirectory([string] $path) {
+    New-Item -ItemType Directory -Path $path | Out-Null
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls.exe $path '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Không bảo vệ được thư mục của bản sao lưu.' }
+}
+
 function New-OperationsBackupStage([string] $runtime) {
     $stage = Join-Path ([IO.Path]::GetFullPath($runtime)) ('.backup-stage-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    & icacls.exe $stage '/inheritance:r' '/grant:r' ('*' + $sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Không bảo vệ được thư mục tạm của bản sao lưu.' }
+    New-OperationsPrivateDirectory $stage
     return $stage
 }
 
@@ -14,7 +18,11 @@ function Remove-OperationsBackupStage([string] $runtime, [string] $stage) {
     $target = [IO.Path]::GetFullPath($stage)
     if ((Split-Path $target -Parent) -ne [IO.Path]::GetFullPath($runtime) -or
         (Split-Path $target -Leaf) -notmatch '^\.backup-stage-[a-f0-9]{32}$') { throw 'Sai vị trí thư mục tạm.' }
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    if (Test-Path -LiteralPath $target) {
+        $item = Get-Item -LiteralPath $target -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Thư mục tạm không hợp lệ.' }
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
 }
 
 function Get-OperationsBackupFiles([string] $directory) {
@@ -112,6 +120,67 @@ function Expand-OperationsBackupZip([string] $zip, [string] $destination) {
     }
 }
 
+function Move-OperationsRestoreItem([string] $source, [string] $destination) {
+    if ((Get-Item -LiteralPath $source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Thư mục hoặc tệp nhập bản sao lưu chứa liên kết không hợp lệ.'
+    }
+    for ($attempt = 0; ; $attempt++) {
+        if (Test-Path -LiteralPath $destination) { throw "Vị trí đích đã tồn tại: $destination" }
+        try {
+            Move-Item -LiteralPath $source -Destination $destination -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -ge 7 -or !(Test-Path -LiteralPath $source)) { throw }
+            Start-Sleep -Milliseconds 350
+        }
+    }
+}
+
+function Switch-OperationsBackupData([string] $runtime, [string] $stage) {
+    $root = (Resolve-Path -LiteralPath $runtime).Path
+    $stage = (Resolve-Path -LiteralPath $stage).Path
+    if ((Split-Path $stage -Parent) -ine $root -or (Split-Path $stage -Leaf) -notmatch '^\.backup-stage-[a-f0-9]{32}$') {
+        throw 'Sai vị trí thư mục chứa bản sao lưu đã kiểm tra.'
+    }
+    $candidate = Join-Path $stage 'candidate'
+    $incoming = Join-Path $candidate '.lan-trial'
+    $active = Join-Path $root '.lan-trial'
+    foreach ($directory in @($root, $stage, $candidate, $incoming, $active)) {
+        $item = Get-Item -LiteralPath $directory -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Thư mục của bản sao lưu không hợp lệ.'
+        }
+    }
+    $before = Join-Path $root ('.lan-trial-before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
+    New-OperationsPrivateDirectory $before
+    $completed = [Collections.Generic.List[object]]::new()
+    try {
+        # Hold the startup marker until both the database and its matching config are in place.
+        foreach ($name in 'initialized','mysql-data','config.json','ops-logins.json') {
+            $source = Join-Path $active $name
+            if ($name -eq 'ops-logins.json' -and !(Test-Path -LiteralPath $source)) { continue }
+            $destination = Join-Path $before $name
+            Move-OperationsRestoreItem $source $destination
+            $completed.Add(@{ Source = $source; Destination = $destination })
+        }
+        foreach ($name in 'mysql-data','config.json','initialized') {
+            $source = Join-Path $incoming $name
+            $destination = Join-Path $active $name
+            Move-OperationsRestoreItem $source $destination
+            $completed.Add(@{ Source = $source; Destination = $destination })
+        }
+    } catch {
+        $reason = $_.Exception.Message
+        for ($index = $completed.Count - 1; $index -ge 0; $index--) {
+            $move = $completed[$index]
+            try { Move-OperationsRestoreItem $move.Destination $move.Source }
+            catch { throw "Chưa khôi phục được vị trí dữ liệu cũ. Giữ nguyên thư mục $before để kiểm tra. Lỗi: $($_.Exception.Message)" }
+        }
+        throw "Dữ liệu cũ vẫn ở vị trí ban đầu. Hãy đóng ứng dụng đang mở thư mục dữ liệu rồi thử lại. Lỗi: $reason"
+    }
+    return $before
+}
+
 function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $stage, [string] $node, $current) {
     $candidate = Join-Path $stage 'candidate'
     $state = Join-Path $candidate '.lan-trial'
@@ -152,15 +221,7 @@ function Import-OperationsBackupZip([string] $zip, [string] $runtime, [string] $
     if ($LASTEXITCODE -ne 0) { throw 'Bản MySQL trong tệp không qua kiểm tra. Dữ liệu đang dùng chưa được thay.' }
 
     Write-GiaoBanStep 4 4 'Chuyển sang dữ liệu đã kiểm tra'
-    $currentState = Join-Path ([IO.Path]::GetFullPath($runtime)) '.lan-trial'
-    $before = Join-Path $runtime ('.lan-trial-before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
-    $tls = Join-Path $currentState 'office-tls'
-    if (Test-Path -LiteralPath $tls -PathType Container) { Copy-Item -LiteralPath $tls -Destination (Join-Path $state 'office-tls') -Recurse }
-    [IO.Directory]::Move($currentState, $before)
-    try { [IO.Directory]::Move($state, $currentState) } catch {
-        [IO.Directory]::Move($before, $currentState)
-        throw
-    }
+    $before = Switch-OperationsBackupData $runtime $stage
     Write-GiaoBanComplete 'Đã nhập bản sao lưu'
     Write-Host 'Chọn [2] để chạy dịch vụ và đăng nhập bằng tài khoản của bản sao lưu.'
     Write-Host "Dữ liệu cũ được giữ tại $before"
@@ -191,6 +252,7 @@ function Run-OperationsBackup([string] $project, [string] $runtime, [switch] $Im
     try {
         $dialog.Filter = 'Bản sao lưu Giao ban (*.giaoban)|*.giaoban'
         $dialog.DefaultExt = 'giaoban'
+        $dialog.RestoreDirectory = $true
         if (!$Import) { $dialog.FileName = 'GiaoBan-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.giaoban' }
         if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) {
             Write-Host 'Đã hủy thao tác.' -ForegroundColor Yellow

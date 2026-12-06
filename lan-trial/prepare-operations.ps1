@@ -188,20 +188,26 @@ function Export-OperationsDeviceTrust([string] $runtime) {
         }
         $constraints = [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($basic, $basic.Critical)
         if (!$constraints.CertificateAuthority) { throw 'Tệp được chọn chưa phải chứng chỉ CA.' }
-        $hash = Get-OperationsSha256 $publicCa
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '') }
+        finally { $sha.Dispose() }
         $folder = Join-Path $runtime ('chung-chi-thiet-bi-' + $hash.Substring(0, 12))
         if (Test-Path -LiteralPath $folder) {
             if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Thư mục xuất CA không hợp lệ.' }
         } else {
             New-Item -ItemType Directory -Path $folder | Out-Null
         }
-        foreach ($name in 'giao-ban-lan-ca.cer','giao-ban-lan.mobileconfig','HUONG-DAN-IT.txt') {
+        foreach ($name in 'giao-ban-lan-ca.cer','giao-ban-lan.mobileconfig','HUONG-DAN-IT.txt','Cai chung chi Giao ban.cmd') {
             $target = Join-Path $folder $name
             if ((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'Tệp trong bộ CA thiết bị chứa liên kết không hợp lệ.'
             }
         }
         [IO.File]::WriteAllBytes((Join-Path $folder 'giao-ban-lan-ca.cer'), $certificate.RawData)
+        $installer = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-ca-installer.cmd'), [Text.Encoding]::UTF8)
+        $installer = $installer.Replace('__GIAOBAN_CA_BASE64__', [Convert]::ToBase64String($certificate.RawData)).Replace('__GIAOBAN_CA_SHA256__', $hash)
+        [IO.File]::WriteAllText((Join-Path $folder 'Cai chung chi Giao ban.cmd'),
+            [regex]::Replace($installer, '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
         $mobile = Join-Path $folder 'giao-ban-lan.mobileconfig'
         if (!(Test-Path -LiteralPath $mobile)) { Write-OperationsMobileProfile $folder }
         $guide = @"
@@ -216,11 +222,14 @@ $hash
 CA có hiệu lực đến $($certificate.NotAfter.ToString('dd/MM/yyyy'))
 
 WINDOWS CÀI MỘT LẦN
-1. IT mở giao-ban-lan-ca.cer, chọn Install Certificate.
-2. Chọn Local Machine, xác nhận quyền quản trị Windows.
-3. Chọn Place all certificates in the following store.
-4. Chọn Trusted Root Certification Authorities, tiếp tục và Finish.
-5. Mở lại Chrome hoặc Edge, kiểm tra link Giao ban bằng tài khoản Windows của người dùng.
+1. IT chép riêng tệp Cai chung chi Giao ban.cmd từ đúng máy chủ cơ quan sang máy khoa. Chứng chỉ công khai đã nằm trong tệp này.
+2. Đăng nhập bằng tài khoản Windows người dùng sẽ sử dụng, bấm đúp tệp .cmd. Không cần cài Node.js hoặc dự án trên máy khoa.
+3. Nếu Windows hỏi xác nhận cài CA, kiểm tra tên Giao Ban LAN CA rồi chọn Yes.
+4. Trình cài kiểm tra SHA-256, hiệu lực CA và cài vào Trusted Root Certification Authorities của tài khoản Windows hiện tại.
+5. Trình cài báo nếu CA đã có, kiểm tra HTTPS với xác thực chứng chỉ bình thường rồi tự mở Giao ban khi xác minh được.
+6. Nếu Chrome/Edge còn giữ cảnh báo cũ, đóng toàn bộ trình duyệt rồi mở lại. Dùng tài khoản Windows khác cần chạy lại tệp cài.
+Máy khoa cần cùng LAN có mDNS, ngày giờ đúng và dịch vụ Giao ban đang chạy. Nếu chính sách cơ quan chặn cài CA, nhờ IT phân phối qua Group Policy.
+Có thể cài cho toàn bộ tài khoản của máy bằng cách mở giao-ban-lan-ca.cer, chọn Install Certificate → Local Machine → Trusted Root Certification Authorities với quyền quản trị.
 
 ANDROID CÀI MỘT LẦN
 1. IT chuyển giao-ban-lan-ca.cer vào điện thoại qua kênh nội bộ.

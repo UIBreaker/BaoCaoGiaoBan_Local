@@ -296,6 +296,7 @@ function Open-RestoredReport {
     try {
         $deviceTrust = Export-OperationsDeviceTrust $restore
         Write-Host "Bộ CA cho IT cài trước trên thiết bị: $deviceTrust" -ForegroundColor Cyan
+        Write-Host "Tệp cài Windows cho máy khoa: $(Join-Path $deviceTrust 'Cai chung chi Giao ban.cmd')" -ForegroundColor Cyan
     } catch {
         Write-Warning "Chưa xuất được bộ CA cho thiết bị. Kiểm tra giao-ban-lan-ca.cer trên máy chủ. $($_.Exception.Message)"
     }

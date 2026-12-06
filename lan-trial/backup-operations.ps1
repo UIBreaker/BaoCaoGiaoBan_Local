@@ -40,14 +40,14 @@ function Get-OperationsMysqlVersion([string] $executable) {
 
 function Stop-OperationsForBackup([string] $runtime, [string] $node, [switch] $Confirmed) {
     $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-    if ($network.GetActiveTcpListeners() | Where-Object Port -in 3019, 33319) {
+    if ($network.GetActiveTcpListeners() | Where-Object Port -in 3019, 3020, 33319) {
         if (!$Confirmed -and (Read-Host 'Gõ C để dừng dịch vụ trước khi sao lưu') -ne 'C') { return $false }
         & $node (Join-Path $runtime 'lan-trial\run.cjs') check | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Không xác minh được MySQL của bản Giao ban. Dịch vụ chưa bị dừng.' }
         & $node (Join-Path $runtime 'lan-trial\run.cjs') stop | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Không dừng được MySQL của bản Giao ban.' }
         $deadline = (Get-Date).AddSeconds(45)
-        while ($network.GetActiveTcpListeners() | Where-Object Port -in 3019, 33319) {
+        while ($network.GetActiveTcpListeners() | Where-Object Port -in 3019, 3020, 33319) {
             if ((Get-Date) -ge $deadline) { throw 'Dịch vụ chưa dừng xong. Hãy thử lại.' }
             Start-Sleep -Milliseconds 300
         }

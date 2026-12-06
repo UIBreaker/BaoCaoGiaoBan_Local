@@ -214,8 +214,8 @@ function Test-RestoreFirewall($network, [string] $node) {
     if (!$rule -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Profile -ne 'Any') { return $false }
     $ports = $rule | Get-NetFirewallPortFilter
     $addresses = $rule | Get-NetFirewallAddressFilter
-    return ($ports.Protocol -eq 'TCP' -and @($ports.LocalPort).Count -eq 2 -and
-        '3019' -in $ports.LocalPort -and '443' -in $ports.LocalPort -and
+    return ($ports.Protocol -eq 'TCP' -and @($ports.LocalPort).Count -eq 3 -and
+        '3019' -in $ports.LocalPort -and '443' -in $ports.LocalPort -and '3020' -in $ports.LocalPort -and
         $addresses.RemoteAddress -eq 'LocalSubnet4' -and ($rule | Get-NetFirewallInterfaceFilter).InterfaceAlias -eq $network.Interface -and
         ($rule | Get-NetFirewallApplicationFilter).Program -eq $node)
 }
@@ -229,8 +229,8 @@ if ($EnableFirewallFor -ne [guid]::Empty) {
     if (!(Test-RestoreFirewall $network $NodePath)) {
         $name = Get-RestoreFirewallName $network.Id
         if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $name }
-        New-NetFirewallRule -Name $name -DisplayName 'Giao ban noi bo HTTPS 3019 va 443' -Direction Inbound -Action Allow `
-            -Protocol TCP -LocalPort 3019,443 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
+        New-NetFirewallRule -Name $name -DisplayName 'Giao ban HTTPS va tai chung chi LAN' -Direction Inbound -Action Allow `
+            -Protocol TCP -LocalPort 3019,443,3020 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
         $mdnsName = 'GiaoBan-mDNS-' + $network.Id.ToString('N')
         if (Get-NetFirewallRule -Name $mdnsName -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $mdnsName }
         New-NetFirewallRule -Name $mdnsName -DisplayName 'Giao ban mDNS LAN' -Direction Inbound -Action Allow `

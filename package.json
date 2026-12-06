@@ -19,6 +19,7 @@
     "jsonwebtoken": "^9.0.3",
     "mysql2": "^3.23.2",
     "nodemailer": "^9.0.6",
+    "qrcode": "^1.5.4",
     "router": "^2.2.0"
   },
   "devDependencies": {

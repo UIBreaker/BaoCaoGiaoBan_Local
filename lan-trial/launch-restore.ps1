@@ -58,6 +58,11 @@ function Test-NamedWebListener([string] $ip) {
         Where-Object { $_.Port -eq 443 -and $_.Address.ToString() -eq $ip })
 }
 
+function Test-CertificateListener([string] $ip) {
+    return [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        Where-Object { $_.Port -eq 3020 -and $_.Address.ToString() -eq $ip })
+}
+
 function Show-RestoreTray {
     $firstTray = $false
     $trayLock = [Threading.Mutex]::new($true, 'GiaoBanRestoreTray3019', [ref] $firstTray)
@@ -191,7 +196,7 @@ function Open-RestoredReport {
         }
     }
 
-    if (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !$mdnsReady -or !$mdnsPackageReady -or
+    if (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !(Test-CertificateListener $ip) -or !$mdnsReady -or !$mdnsPackageReady -or
         !([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
             Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' })) {
         $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
@@ -238,17 +243,20 @@ function Open-RestoredReport {
         } else {
             Update-RestoreCertificate $restore $ip
         }
-        foreach ($file in 'run.cjs','mdns.cjs') {
+        foreach ($file in 'run.cjs','mdns.cjs','certificates.cjs') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot "operations\$file") -Destination (Join-Path $restore "lan-trial\$file")
         }
         foreach ($file in 'package.json','package-lock.json') {
             Copy-Item -LiteralPath (Join-Path $project $file) -Destination (Join-Path $restore $file)
         }
-        & $node -e "try { require('./node_modules/@homebridge/ciao') } catch { process.exit(1) }"
+        & $node -e "try { require('./node_modules/@homebridge/ciao'); require('./node_modules/qrcode') } catch { process.exit(1) }"
         if ($LASTEXITCODE -ne 0) { Install-OperationsPackages $restore $node }
         if (Test-Path -LiteralPath $namedMarker) { Remove-Item -LiteralPath $namedMarker }
         if (Test-NamedWebListener $ip) {
             throw 'Cổng HTTPS 443 đang được dùng. Kiểm tra dịch vụ đang dùng cổng này trước khi chạy lại.'
+        }
+        if (Test-CertificateListener $ip) {
+            throw 'Cổng 3020 đang được dùng. Nhờ IT kiểm tra trước khi mở trang tải chứng chỉ.'
         }
         $publicCa = Join-Path $restore 'giao-ban-lan-ca.cer'
         $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
@@ -266,7 +274,7 @@ function Open-RestoredReport {
         $deadline = (Get-Date).AddSeconds(80)
         $started = Get-Date
         $showWait = ![Console]::IsOutputRedirected
-        while (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !(Test-Path -LiteralPath $namedMarker)) {
+        while (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !(Test-CertificateListener $ip) -or !(Test-Path -LiteralPath $namedMarker)) {
             if ($service.HasExited) { throw "Giao ban dừng khi khởi động. Xem $errorLog và .lan-trial\mysql.log." }
             if ((Get-Date) -ge $deadline) { throw "Giao ban chưa mở cổng $webPort. Xem $errorLog và .lan-trial\mysql.log." }
             if ($showWait) {
@@ -300,6 +308,10 @@ function Open-RestoredReport {
     } catch {
         Write-Warning "Chưa xuất được bộ CA cho thiết bị. Kiểm tra giao-ban-lan-ca.cer trên máy chủ. $($_.Exception.Message)"
     }
+    Write-Host 'QUÉT QR TRÊN ĐIỆN THOẠI ĐỂ TẢI CHỨNG CHỈ' -ForegroundColor Cyan
+    & $node '.\lan-trial\certificates.cjs' $ip
+    if ($LASTEXITCODE -ne 0) { throw 'Chưa xác minh được trang tải CA trong LAN. Kiểm tra cổng 3020 và nhật ký dịch vụ.' }
+    Write-Host 'Trang HTTP chỉ tải CA công khai. Chọn Android hoặc iPhone, đối chiếu mã SHA-256 rồi xác nhận cài trên điện thoại.' -ForegroundColor Gray
     Write-Host 'Nhật ký khởi động nằm trong build\restore-ops\.lan-trial (mysql.log và launcher-web.log).'
 
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(

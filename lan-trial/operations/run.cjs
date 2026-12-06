@@ -158,6 +158,7 @@ async function main() {
   let pool;
   let web;
   let namedWeb;
+  let certificateWeb;
   let mdns;
   let shutdown;
   let mysqlProcess;
@@ -211,6 +212,15 @@ async function main() {
     }
     web.on('connection', trackSocket);
     await once(web, 'listening');
+    if (listener.tls) {
+      const certificates = require('./certificates.cjs');
+      certificateWeb = (await certificates.createCertificateServer(ip,
+        fs.readFileSync(path.join(trial.root, 'giao-ban-lan-ca.cer')),
+        fs.readFileSync(path.join(trial.root, 'giao-ban-lan.mobileconfig')))).listen(certificates.port, ip);
+      certificateWeb.on('connection', trackSocket);
+      await once(certificateWeb, 'listening');
+      console.log('Certificate downloads: ' + certificates.certificateUrl(ip));
+    }
     if (namedHost) {
       namedWeb = createHttpsWeb(tls, namedHost, app).listen(443, ip);
       namedWeb.on('connection', trackSocket);
@@ -242,7 +252,7 @@ async function main() {
       fs.rmSync(path.join(trial.state, 'mdns-ready-ip.txt'), { force: true });
       await mdns.shutdown();
     }
-    await closeWebServers([namedWeb, web], sockets);
+    await closeWebServers([namedWeb, web, certificateWeb], sockets);
     if (pool) await pool.end();
     if (mysqlProcess && mysqlProcess.child.exitCode === null) {
       try {

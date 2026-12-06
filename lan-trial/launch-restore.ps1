@@ -284,6 +284,12 @@ function Open-RestoredReport {
     Write-Host "mDNS đang phát tên theo IP $ip trên $($network.Interface)." -ForegroundColor Green
     Write-Host "Card mạng $($network.Interface) · MAC $($network.Mac)" -ForegroundColor Gray
     Write-Host 'Thiết bị cần hỗ trợ mDNS và tin cậy CA nội bộ để HTTPS được xác nhận.' -ForegroundColor Gray
+    try {
+        $deviceTrust = Export-OperationsDeviceTrust $restore
+        Write-Host "Bộ CA cho IT cài trước trên thiết bị: $deviceTrust" -ForegroundColor Cyan
+    } catch {
+        Write-Warning "Chưa xuất được bộ CA cho thiết bị. Kiểm tra giao-ban-lan-ca.cer trên máy chủ. $($_.Exception.Message)"
+    }
     Write-Host 'Nhật ký khởi động nằm trong build\restore-ops\.lan-trial (mysql.log và launcher-web.log).'
 
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(

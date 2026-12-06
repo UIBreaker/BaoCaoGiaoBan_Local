@@ -58,6 +58,8 @@ Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài kho�
 
 Sau khi cài chứng chỉ, mở địa chỉ HTTPS mà máy chủ hiển thị. Nếu IP máy chủ đổi, chọn **[2] Chạy Báo Cáo Giao Ban** và gửi địa chỉ mới. Các thiết bị đã tin cậy CA của máy chủ này tiếp tục dùng chứng chỉ đã cài.
 
+Mục **[2]** xuất thư mục `build/restore-ops/chung-chi-thiet-bi-<mã CA>/` để IT cài trước cho thiết bị. Thư mục có chứng chỉ CA công khai `.cer`, hồ sơ iPhone `.mobileconfig` và `HUONG-DAN-IT.txt` kèm SHA-256. Lấy bộ này từ đúng máy chủ thực tế ở cơ quan. IT có thể cài CA một lần cho Windows/Android/iPhone, hoặc phân phối qua Group Policy và MDM khi đã có các hệ thống đó. Trên Android có hồ sơ công việc, cần kiểm tra trình duyệt thuộc phạm vi nhận CA.
+
 ### Dừng hoặc mở lại
 
 - **Mở trang** bằng cách bấm đúp biểu tượng Giao ban cạnh đồng hồ Windows hoặc trong mục **^**.

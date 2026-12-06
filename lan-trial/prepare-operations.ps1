@@ -176,6 +176,91 @@ function Write-OperationsMobileProfile([string] $runtime) {
     [IO.File]::WriteAllText((Join-Path $runtime 'giao-ban-lan.mobileconfig'), $xml)
 }
 
+function Export-OperationsDeviceTrust([string] $runtime) {
+    $runtime = (Resolve-Path -LiteralPath $runtime).Path
+    $publicCa = Join-Path $runtime 'giao-ban-lan-ca.cer'
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
+    try {
+        $basic = $certificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' } | Select-Object -First 1
+        if (!$basic -or $certificate.HasPrivateKey -or $certificate.Subject -ne $certificate.Issuer -or
+            $certificate.NotBefore -gt (Get-Date) -or $certificate.NotAfter -le (Get-Date)) {
+            throw 'Chứng chỉ CA của máy chủ chưa hợp lệ để cấp cho thiết bị.'
+        }
+        $constraints = [Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($basic, $basic.Critical)
+        if (!$constraints.CertificateAuthority) { throw 'Tệp được chọn chưa phải chứng chỉ CA.' }
+        $hash = Get-OperationsSha256 $publicCa
+        $folder = Join-Path $runtime ('chung-chi-thiet-bi-' + $hash.Substring(0, 12))
+        if (Test-Path -LiteralPath $folder) {
+            if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Thư mục xuất CA không hợp lệ.' }
+        } else {
+            New-Item -ItemType Directory -Path $folder | Out-Null
+        }
+        foreach ($name in 'giao-ban-lan-ca.cer','giao-ban-lan.mobileconfig','HUONG-DAN-IT.txt') {
+            $target = Join-Path $folder $name
+            if ((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Tệp trong bộ CA thiết bị chứa liên kết không hợp lệ.'
+            }
+        }
+        [IO.File]::WriteAllBytes((Join-Path $folder 'giao-ban-lan-ca.cer'), $certificate.RawData)
+        $mobile = Join-Path $folder 'giao-ban-lan.mobileconfig'
+        if (!(Test-Path -LiteralPath $mobile)) { Write-OperationsMobileProfile $folder }
+        $guide = @"
+CÀI TRƯỚC CHỨNG CHỈ GIAO BAN CHO THIẾT BỊ
+
+Bộ này lấy từ CA của máy chủ đã xuất tệp. IT đối chiếu SHA-256 với máy chủ Giao ban thực tế ở cơ quan trước khi cài.
+Link sử dụng sau khi cài
+https://giaoban-ttytbinhlong.local/
+
+SHA-256 của giao-ban-lan-ca.cer
+$hash
+CA có hiệu lực đến $($certificate.NotAfter.ToString('dd/MM/yyyy'))
+
+WINDOWS CÀI MỘT LẦN
+1. IT mở giao-ban-lan-ca.cer, chọn Install Certificate.
+2. Chọn Local Machine, xác nhận quyền quản trị Windows.
+3. Chọn Place all certificates in the following store.
+4. Chọn Trusted Root Certification Authorities, tiếp tục và Finish.
+5. Mở lại Chrome hoặc Edge, kiểm tra link Giao ban bằng tài khoản Windows của người dùng.
+
+ANDROID CÀI MỘT LẦN
+1. IT chuyển giao-ban-lan-ca.cer vào điện thoại qua kênh nội bộ.
+2. Vào cài đặt bảo mật, tìm Install a certificate hoặc Cài chứng chỉ.
+3. Chọn CA certificate / Chứng chỉ CA, xác nhận khóa màn hình và chọn tệp .cer.
+4. Mở link Giao ban trên Chrome khi điện thoại cùng mạng LAN có mDNS.
+Tên mục cài đặt tùy hãng và phiên bản Android. Thiết bị do cơ quan quản lý có thể yêu cầu IT cấp quyền.
+
+IPHONE VÀ IPAD CÀI MỘT LẦN
+1. Chuyển giao-ban-lan.mobileconfig qua kênh nội bộ đã xác minh, mở bằng Safari hoặc ứng dụng Tệp.
+2. Vào Cài đặt, mở Hồ sơ đã tải về và cài hồ sơ Giao Ban LAN.
+3. Vào Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận.
+4. Bật tin cậy hoàn toàn cho CA Giao Ban LAN rồi kiểm tra link trên Safari.
+
+KHI CÓ ACTIVE DIRECTORY
+IT mở Group Policy Management, tạo GPO áp dụng cho các máy của khoa.
+Vào Computer Configuration → Policies → Windows Settings → Security Settings → Public Key Policies → Trusted Root Certification Authorities.
+Import giao-ban-lan-ca.cer, áp dụng GPO và cập nhật chính sách trên máy nhận.
+Kiểm tra CA có trong certlm.msc và mở link Giao ban từ máy mới.
+
+KHI CÓ MDM
+IT tạo Trusted Certificate profile cho nền tảng tương ứng, tải giao-ban-lan-ca.cer lên và gán cho nhóm thiết bị sử dụng Giao ban.
+Trên Android Enterprise, kiểm tra Chrome thuộc đúng phạm vi quản lý nhận CA, ví dụ hồ sơ công việc.
+Trên iOS, CA được MDM hoặc Apple Configurator cài sẽ được tin cậy SSL tự động.
+
+KIỂM TRA TRƯỚC KHI BÀN GIAO
+Thiết bị nhận CA phải mở đúng link .local trên mạng có mDNS.
+Nếu xuất hiện lỗi HTTPS, IT đối chiếu CA với máy chủ và kiểm tra ngày giờ thiết bị.
+Khi thay máy chủ hoặc tạo lại CA, xuất bộ mới trên máy chủ đó và triển khai lại cho các thiết bị.
+
+TÀI LIỆU IT
+https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/distribute-certificates-group-policy
+https://learn.microsoft.com/en-us/intune/device-configuration/certificates/trusted-root-profiles
+https://support.apple.com/102390
+"@
+        [IO.File]::WriteAllText((Join-Path $folder 'HUONG-DAN-IT.txt'), $guide, [Text.UTF8Encoding]::new($true))
+        return $folder
+    } finally { $certificate.Dispose() }
+}
+
 function Initialize-OperationsRuntime([string] $project, [string] $runtime, [string] $node, [string] $mysql) {
     if (Test-Path -LiteralPath $runtime) { throw "Thư mục $runtime đã tồn tại nhưng chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao trước khi chạy." }
     $parent = [IO.Path]::GetFullPath((Join-Path $project 'build'))

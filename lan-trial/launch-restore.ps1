@@ -51,6 +51,11 @@ function Test-WebListener([string] $ip) {
     return [bool]($listeners | Where-Object { $_.Port -eq $webPort -and $_.Address.ToString() -eq $ip })
 }
 
+function Test-NamedWebListener([string] $ip) {
+    return [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        Where-Object { $_.Port -eq 443 -and $_.Address.ToString() -eq $ip })
+}
+
 function Show-RestoreTray {
     $firstTray = $false
     $trayLock = [Threading.Mutex]::new($true, 'GiaoBanRestoreTray3019', [ref] $firstTray)
@@ -97,7 +102,16 @@ function Show-RestoreTray {
                 $icon.Text = 'Giao ban - Đang tắt dịch vụ'
             } elseif ($open.Enabled) {
                 $icon.Icon = [Drawing.SystemIcons]::Information
-                $trayState.Url = "https://${trayIp}:${webPort}/"
+                $namedMarker = Join-Path $restore '.lan-trial\named-web-ip.txt'
+                $namedReady = (Test-Path -LiteralPath $namedMarker) -and
+                    [IO.File]::ReadAllText($namedMarker).Trim() -eq $trayIp -and (Test-NamedWebListener $trayIp)
+                if ($namedReady) {
+                    try {
+                        $resolved = @([Net.Dns]::GetHostAddresses('giaoban.ttytbinhlong.internal') | Select-Object -ExpandProperty IPAddressToString -Unique)
+                        $namedReady = $resolved.Count -eq 1 -and $resolved[0] -eq $trayIp
+                    } catch { $namedReady = $false }
+                }
+                $trayState.Url = if ($namedReady) { 'https://giaoban.ttytbinhlong.internal/' } else { "https://${trayIp}:${webPort}/" }
                 $icon.Text = "Giao ban đang chạy - ${trayIp}:${webPort}"
             } else {
                 $icon.Icon = [Drawing.SystemIcons]::Warning
@@ -154,10 +168,12 @@ function Open-RestoredReport {
     Write-GiaoBanStep 2 4 'Chọn mạng và chuẩn bị HTTPS'
     $network = Select-RestoreLanAddress
     $ip = $network.Address
+    $namedDns = Test-RestoreNamedDns $network
     Set-Location -LiteralPath $restore
     $state = Join-Path $restore '.lan-trial'
     $url = "https://${ip}:${webPort}/"
     Write-Host "Mạng đang dùng $($network.Interface) ($ip)."
+    $namedMarker = Join-Path $state 'named-web-ip.txt'
 
     if (!(Test-WebListener $ip)) {
         $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
@@ -187,6 +203,11 @@ function Open-RestoredReport {
         } else {
             Update-RestoreCertificate $restore $ip
         }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'operations\run.cjs') -Destination (Join-Path $restore 'lan-trial\run.cjs')
+        if (Test-Path -LiteralPath $namedMarker) { Remove-Item -LiteralPath $namedMarker }
+        if ($namedDns -and (Test-NamedWebListener $ip)) {
+            throw 'Cổng HTTPS 443 đang được dùng. Kiểm tra dịch vụ đang dùng cổng này trước khi chạy lại.'
+        }
         $publicCa = Join-Path $restore 'giao-ban-lan-ca.cer'
         $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
         if (!(Test-Path -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)")) {
@@ -197,12 +218,14 @@ function Open-RestoredReport {
         Write-Host 'Đang đợi MySQL cục bộ 127.0.0.1:33319 và web HTTPS sẵn sàng...'
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'
         $errorLog = Join-Path $restore '.lan-trial\launcher-errors.log'
-        $service = Start-Process -FilePath $node -ArgumentList @($runner, 'start', $ip) -WorkingDirectory $restore `
+        $arguments = @($runner, 'start', $ip)
+        if ($namedDns) { $arguments += 'giaoban.ttytbinhlong.internal' }
+        $service = Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory $restore `
             -WindowStyle Hidden -RedirectStandardOutput $webLog -RedirectStandardError $errorLog -PassThru
         $deadline = (Get-Date).AddSeconds(80)
         $started = Get-Date
         $showWait = ![Console]::IsOutputRedirected
-        while (!(Test-WebListener $ip)) {
+        while (!(Test-WebListener $ip) -or ($namedDns -and !(Test-NamedWebListener $ip))) {
             if ($service.HasExited) { throw "Giao ban dừng khi khởi động. Xem $errorLog và .lan-trial\mysql.log." }
             if ((Get-Date) -ge $deadline) { throw "Giao ban chưa mở cổng $webPort. Xem $errorLog và .lan-trial\mysql.log." }
             if ($showWait) {
@@ -215,12 +238,20 @@ function Open-RestoredReport {
     } else {
         Write-GiaoBanStep 3 4 'Kiểm tra web và MySQL đang chạy'
     }
+    if ($namedDns -and (Test-NamedWebListener $ip)) {
+        $url = 'https://giaoban.ttytbinhlong.internal/'
+    } elseif ($namedDns) {
+        Write-Warning 'Dịch vụ hiện tại dùng link IP. Dùng biểu tượng Giao ban để tắt dịch vụ rồi chạy [2] để bật tên nội bộ.'
+    }
     Write-GiaoBanStep 4 4 'Xác minh HTTPS và chuẩn bị mở trình duyệt'
     & $node -e $probe $url
     if ($LASTEXITCODE -ne 0) { throw "Chưa xác minh được HTTPS tại $url." }
 
     & $node $runner check
     if ($LASTEXITCODE -ne 0) { throw 'Chưa xác minh được MySQL của bản khôi phục.' }
+    if ($url -eq 'https://giaoban.ttytbinhlong.internal/') {
+        [IO.File]::WriteAllText($namedMarker, $ip)
+    }
 
     if (!(Test-RestoreFirewall $network $node)) {
         Write-Host 'Windows sẽ hỏi một lần để cho phép các máy cùng mạng truy cập Giao ban. Chọn Yes ở hộp thoại UAC.'

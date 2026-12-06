@@ -13,6 +13,18 @@ const trial = require('./config.cjs');
 
 const initialized = path.join(trial.state, 'initialized');
 const [command = 'start', argument] = process.argv.slice(2);
+const namedHost = process.argv[4];
+
+function createHttpsWeb(tls, authority, app) {
+  return https.createServer(tls, (req, res) => {
+    if (req.headers.host?.toLowerCase() !== authority ||
+        (req.headers.origin && req.headers.origin.toLowerCase() !== 'https://' + authority)) {
+      res.writeHead(403).end();
+      return;
+    }
+    app(req, res);
+  });
+}
 
 function webSettings(ip) {
   assert(net.isIPv4(ip) && (ip === trial.host || Object.values(os.networkInterfaces()).flat()
@@ -124,9 +136,14 @@ async function main() {
   if (command === 'stop') return stop(config);
   if (command === 'check') return trial.enableApp(config);
   const listener = command === 'start' ? webSettings(argument || trial.host) : null;
+  if (namedHost) {
+    assert(command === 'start' && namedHost === 'giaoban.ttytbinhlong.internal' && listener.tls,
+      'The named endpoint requires the verified LAN HTTPS listener.');
+  }
 
   let pool;
   let web;
+  let namedWeb;
   let shutdown;
   let mysqlProcess;
   try {
@@ -170,16 +187,14 @@ async function main() {
     if (!tls) {
       web = app.listen(trial.webPort, ip);
     } else {
-      web = https.createServer(tls, (req, res) => {
-        if (req.headers.host?.toLowerCase() !== authority ||
-          (req.headers.origin && req.headers.origin.toLowerCase() !== 'https://' + authority)) {
-          res.writeHead(403).end();
-          return;
-        }
-        app(req, res);
-      }).listen(trial.webPort, ip);
+      web = createHttpsWeb(tls, authority, app).listen(trial.webPort, ip);
     }
     await once(web, 'listening');
+    if (namedHost) {
+      namedWeb = createHttpsWeb(tls, namedHost, app).listen(443, ip);
+      await once(namedWeb, 'listening');
+      console.log('Use https://' + namedHost + '/');
+    }
     if (authority) console.log('Use https://' + authority);
     console.log(`LAN web listening on ${ip}:${trial.webPort}.`);
     await Promise.race([
@@ -195,6 +210,7 @@ async function main() {
       process.removeListener('SIGINT', shutdown);
       process.removeListener('SIGTERM', shutdown);
     }
+    if (namedWeb?.listening) await new Promise(resolve => namedWeb.close(resolve));
     if (web?.listening) await new Promise(resolve => web.close(resolve));
     if (pool) await pool.end();
     if (mysqlProcess && mysqlProcess.child.exitCode === null) {

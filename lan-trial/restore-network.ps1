@@ -33,6 +33,45 @@ function Select-RestoreLanAddress {
     return $addresses[$number - 1]
 }
 
+function Test-RestoreNamedDns($network) {
+    $name = 'giaoban.ttytbinhlong.internal'
+    Write-Host ''
+    Write-Host "  TÊN GIAO BAN  https://$name/" -ForegroundColor Cyan
+    Write-Host "  Bản ghi DNS cần có  $name → $($network.Address)"
+    try {
+        $gateway = (Get-NetIPConfiguration -InterfaceIndex $network.Index -ErrorAction Stop).IPv4DefaultGateway.NextHop
+        if ($gateway) { Write-Host "  Gateway/router  $gateway" }
+    } catch { Write-Host '  Chưa đọc được gateway của card mạng.' -ForegroundColor Gray }
+    try {
+        $servers = @((Get-DnsClientServerAddress -InterfaceIndex $network.Index -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses | Select-Object -Unique)
+        if (!$servers.Count) { throw 'Card mạng chưa có DNS IPv4.' }
+        $valid = $true
+        foreach ($server in $servers) {
+            try {
+                $records = @(Resolve-DnsName -Name $name -Type A -Server $server -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop)
+                $addresses = @($records | Where-Object Type -eq 'A' | Select-Object -ExpandProperty IPAddress -Unique)
+                if ($addresses.Count -ne 1 -or $addresses[0] -ne $network.Address) { throw 'Bản ghi A chưa khớp IP hiện tại.' }
+                $v6 = @(Resolve-DnsName -Name $name -Type AAAA -Server $server -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction SilentlyContinue)
+                if ($v6 | Where-Object Type -eq 'AAAA') { throw 'Tên này có IPv6 chưa được phục vụ.' }
+                Write-Host "  DNS $server đã trỏ đúng IP." -ForegroundColor Green
+            } catch {
+                $valid = $false
+                Write-Host "  DNS $server chưa xác nhận đúng tên Giao ban." -ForegroundColor Yellow
+            }
+        }
+        if ($valid) {
+            $resolved = @([Net.Dns]::GetHostAddresses($name) | ForEach-Object { $_.ToString() } | Select-Object -Unique)
+            if ($resolved.Count -eq 1 -and $resolved[0] -eq $network.Address) { return $true }
+            Write-Host '  Bộ phân giải trên Windows chưa trỏ đúng IP. Kiểm tra bộ nhớ đệm DNS hoặc hosts.' -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host '  Chưa đọc được DNS của card mạng đã chọn.' -ForegroundColor Yellow
+    }
+    Write-Host '  Quản trị mạng cần thêm bản ghi A ở trên và cấp DNS đó cho các máy khoa qua DHCP.' -ForegroundColor Yellow
+    Write-Host '  Chạy lại [2] sau khi DNS được cập nhật. Hiện có thể dùng link IP trong terminal.' -ForegroundColor Gray
+    return $false
+}
+
 function Write-RestoreDhcpGuide($network) {
     $config = $null
     try {
@@ -74,7 +113,8 @@ function Update-RestoreCertificate([string] $restore, [string] $ip) {
     if ((Test-Path -LiteralPath $pfx) -and (Test-Path -LiteralPath $hostname) -and
         [IO.File]::ReadAllText($hostname).Trim() -eq $ip) {
         $leaf = (Get-PfxData -FilePath $pfx -Password $password).EndEntityCertificates[0]
-        if ($leaf.NotAfter -gt (Get-Date).AddDays(14)) { return }
+        if ($leaf.NotAfter -gt (Get-Date).AddDays(14) -and
+            $leaf.DnsNameList.Unicode -contains 'giaoban.ttytbinhlong.internal') { return }
     }
 
     $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $restore 'giao-ban-lan-ca.cer'))
@@ -88,7 +128,7 @@ function Update-RestoreCertificate([string] $restore, [string] $ip) {
     if ($signer.NotAfter -lt $expiry) { $expiry = $signer.NotAfter }
     $leaf = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ip" -Signer $signer `
         -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' `
-        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip")
+        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip&DNS=giaoban.ttytbinhlong.internal")
     $tempPfx = Join-Path $tls ('server-' + [guid]::NewGuid().ToString('N') + '.pfx')
     try {
         Export-PfxCertificate -Cert $leaf -FilePath $tempPfx -Password $password | Out-Null
@@ -106,7 +146,8 @@ function Test-RestoreFirewall($network, [string] $node) {
     if (!$rule -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Profile -ne 'Any') { return $false }
     $ports = $rule | Get-NetFirewallPortFilter
     $addresses = $rule | Get-NetFirewallAddressFilter
-    return ($ports.Protocol -eq 'TCP' -and $ports.LocalPort -eq '3019' -and
+    return ($ports.Protocol -eq 'TCP' -and @($ports.LocalPort).Count -eq 2 -and
+        '3019' -in $ports.LocalPort -and '443' -in $ports.LocalPort -and
         $addresses.RemoteAddress -eq 'LocalSubnet4' -and ($rule | Get-NetFirewallInterfaceFilter).InterfaceAlias -eq $network.Interface -and
         ($rule | Get-NetFirewallApplicationFilter).Program -eq $node)
 }
@@ -120,7 +161,7 @@ if ($EnableFirewallFor -ne [guid]::Empty) {
     if (!(Test-RestoreFirewall $network $NodePath)) {
         $name = Get-RestoreFirewallName $network.Id
         if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $name }
-        New-NetFirewallRule -Name $name -DisplayName 'Giao ban noi bo HTTPS 3019' -Direction Inbound -Action Allow `
-            -Protocol TCP -LocalPort 3019 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
+        New-NetFirewallRule -Name $name -DisplayName 'Giao ban noi bo HTTPS 3019 va 443' -Direction Inbound -Action Allow `
+            -Protocol TCP -LocalPort 3019,443 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
     }
 }

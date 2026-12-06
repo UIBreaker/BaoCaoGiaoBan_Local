@@ -31,6 +31,14 @@ Các khoa nộp báo cáo trực theo ngày. Phòng Kế hoạch Nghiệp vụ (
 
 Mục **[2]** hiện thêm IP, địa chỉ MAC và thông tin thiết bị cấp DHCP của mạng đã chọn. Dùng các giá trị này để tạo **DHCP Reservation** trên router nếu muốn giữ nguyên địa chỉ sau khi khởi động lại máy chủ.
 
+### Tên Giao ban dễ nhớ trong LAN
+
+Mục **[2]** kiểm tra bản ghi A `giaoban.ttytbinhlong.internal` trên các DNS IPv4 của card mạng đã chọn và so với IP hiện tại của máy chủ. Khi DNS và bộ phân giải Windows cùng trỏ đúng duy nhất IP đó, trình chạy mở thêm HTTPS cổng 443 và dùng địa chỉ `https://giaoban.ttytbinhlong.internal/`. Cổng 3019 tiếp tục phục vụ cùng ứng dụng và MySQL cục bộ.
+
+Quản trị mạng cần tạo bản ghi A này trên DNS nội bộ và cấu hình DHCP để các khoa nhận DNS đó. Nếu IP máy chủ đổi, cập nhật bản ghi A trước khi chạy lại [2]. Trình chạy đọc và kiểm tra thông tin mạng, việc thay bản ghi trên router thực hiện qua giao diện quản trị của thiết bị. Khi DNS chưa khớp, terminal hiện IP cần cấu hình và tiếp tục mở link IP. Nếu dịch vụ bản trước đang chạy, dùng biểu tượng Giao ban để tắt dịch vụ rồi chọn [2] sau khi DNS sẵn sàng.
+
+Tên `.internal` dùng chứng chỉ từ CA nội bộ của máy chủ. Thiết bị cần tin cậy CA này theo hướng dẫn cài chứng chỉ bên dưới. Để máy mới tự tin cậy ngay lần đầu, dùng tên miền công khai có chứng chỉ công khai hoặc nhờ IT phân phối CA trước.
+
 ### Đăng nhập lần đầu
 
 Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị **`Khnv`**. Lấy thông tin đăng nhập ban đầu tại `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ. Chỉ gửi cho mỗi khoa thông tin của tài khoản được cấp.

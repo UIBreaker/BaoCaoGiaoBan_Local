@@ -33,9 +33,9 @@ Mục **[2]** hiện thêm IP, địa chỉ MAC và thông tin thiết bị cấ
 
 ### Tên Giao ban dễ nhớ trong LAN
 
-Mục **[2]** kiểm tra bản ghi A `giaoban.ttytbinhlong.internal` trên các DNS IPv4 của card mạng đã chọn và so với IP hiện tại của máy chủ. Khi DNS và bộ phân giải Windows cùng trỏ đúng duy nhất IP đó, trình chạy mở thêm HTTPS cổng 443 và dùng địa chỉ `https://giaoban.ttytbinhlong.internal/`. Cổng 3019 tiếp tục phục vụ cùng ứng dụng và MySQL cục bộ.
+Mục **[2]** cập nhật riêng dòng `GiaoBan-Local-Name` trong tệp hosts của máy chủ theo IP của card mạng đã chọn, rồi mở `https://giaoban.ttytbinhlong.internal/` bằng HTTPS cổng 443. Windows hỏi quyền quản trị khi cần tạo hoặc đổi ánh xạ này. Cổng 3019 tiếp tục phục vụ cùng ứng dụng và MySQL cục bộ. Khi bật tên trên dịch vụ phiên bản cũ, trình chạy kiểm tra MySQL và các kết nối trước khi khởi động lại.
 
-Quản trị mạng cần tạo bản ghi A này trên DNS nội bộ và cấu hình DHCP để các khoa nhận DNS đó. Nếu IP máy chủ đổi, cập nhật bản ghi A trước khi chạy lại [2]. Trình chạy đọc và kiểm tra thông tin mạng, việc thay bản ghi trên router thực hiện qua giao diện quản trị của thiết bị. Khi DNS chưa khớp, terminal hiện IP cần cấu hình và tiếp tục mở link IP. Nếu dịch vụ bản trước đang chạy, dùng biểu tượng Giao ban để tắt dịch vụ rồi chọn [2] sau khi DNS sẵn sàng.
+Để máy khoa và điện thoại mở cùng tên, quản trị mạng cần tạo bản ghi A trên DNS nội bộ và cấu hình DHCP để các khoa nhận DNS đó. Nếu IP máy chủ đổi, cập nhật bản ghi A cho các thiết bị đó. Mục [2] kiểm tra DNS và báo rõ trạng thái truy cập qua tên của máy chủ và trạng thái DNS của mạng. Khi mạng chưa nhận tên, các máy khoa có thể dùng link IP cổng 3019 hiện trong terminal.
 
 Tên `.internal` dùng chứng chỉ từ CA nội bộ của máy chủ. Thiết bị cần tin cậy CA này theo hướng dẫn cài chứng chỉ bên dưới. Để máy mới tự tin cậy ngay lần đầu, dùng tên miền công khai có chứng chỉ công khai hoặc nhờ IT phân phối CA trước.
 

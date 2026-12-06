@@ -1,4 +1,4 @@
-﻿param([guid] $EnableFirewallFor = [guid]::Empty, [string] $NodePath)
+﻿param([guid] $EnableFirewallFor = [guid]::Empty, [string] $NodePath, [guid] $RegisterNameFor = [guid]::Empty)
 
 function Get-RestoreLanAddresses {
     foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
@@ -68,8 +68,68 @@ function Test-RestoreNamedDns($network) {
         Write-Host '  Chưa đọc được DNS của card mạng đã chọn.' -ForegroundColor Yellow
     }
     Write-Host '  Quản trị mạng cần thêm bản ghi A ở trên và cấp DNS đó cho các máy khoa qua DHCP.' -ForegroundColor Yellow
-    Write-Host '  Chạy lại [2] sau khi DNS được cập nhật. Hiện có thể dùng link IP trong terminal.' -ForegroundColor Gray
+    Write-Host '  Tên trên máy chủ dùng ánh xạ cục bộ. Máy khoa cần DNS nội bộ này để mở cùng tên.' -ForegroundColor Gray
     return $false
+}
+
+function Get-RestoreHostsContent([string] $content, [string] $ip) {
+    $parsed = $null
+    if ($ip -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' -or
+        ![Net.IPAddress]::TryParse($ip, [ref] $parsed) -or $parsed.ToString() -ne $ip) { throw 'IP nội bộ không hợp lệ.' }
+    $name = 'giaoban.ttytbinhlong.internal'
+    $owned = '(?m)^[ \t]*[0-9.]+[ \t]+giaoban\.ttytbinhlong\.internal[ \t]+#[ \t]*GiaoBan-Local-Name[ \t]*\r?$\n?'
+    $remaining = [regex]::Replace($content, $owned, '')
+    foreach ($line in ($remaining -split '\r?\n')) {
+        $fields = @(($line -split '#', 2)[0].Trim() -split '\s+')
+        if ($fields.Count -gt 1 -and $name -in $fields[1..($fields.Count - 1)]) {
+            if ($fields[0] -ne $ip) { throw 'hosts đã có cấu hình riêng cho tên Giao ban trỏ sang IP khác. Nhờ IT kiểm tra dòng đó trước.' }
+            return $remaining
+        }
+    }
+    if ($remaining -and !$remaining.EndsWith("`n")) { $remaining += "`r`n" }
+    return $remaining + "$ip`t$name`t# GiaoBan-Local-Name`r`n"
+}
+
+function Set-RestoreServerName($network) {
+    $path = Join-Path ([Environment]::SystemDirectory) 'drivers\etc\hosts'
+    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Tệp hosts là liên kết. Nhờ IT kiểm tra trước khi cấu hình tên Giao ban.'
+    }
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+    try {
+        $bytes = New-Object byte[] $stream.Length
+        $null = $stream.Read($bytes, 0, $bytes.Length)
+        if ($bytes.Length -ge 2 -and (($bytes[0] -eq 255 -and $bytes[1] -eq 254) -or ($bytes[0] -eq 254 -and $bytes[1] -eq 255))) {
+            throw 'Tệp hosts dùng UTF-16. Nhờ IT chuyển sang UTF-8 trước khi cấu hình tên Giao ban.'
+        }
+        $encoding = [Text.Encoding]::GetEncoding(28591)
+        $content = $encoding.GetString($bytes)
+        $updated = Get-RestoreHostsContent $content $network.Address
+        if ($updated -ne $content) {
+            [IO.File]::WriteAllBytes($path + '.giaoban-before-' + [guid]::NewGuid().ToString('N'), $bytes)
+            $next = $encoding.GetBytes($updated)
+            try {
+                $stream.Position = 0
+                $stream.Write($next, 0, $next.Length)
+                $stream.SetLength($next.Length)
+                $stream.Flush()
+            } catch {
+                $stream.Position = 0
+                $stream.Write($bytes, 0, $bytes.Length)
+                $stream.SetLength($bytes.Length)
+                throw
+            }
+        }
+    } finally { $stream.Dispose() }
+    Clear-DnsClientCache
+}
+
+if ($RegisterNameFor -ne [guid]::Empty) {
+    $ErrorActionPreference = 'Stop'
+    $selected = Get-RestoreLanAddresses | Where-Object Id -eq $RegisterNameFor | Select-Object -First 1
+    if (!$selected) { throw 'Card mạng đã thay đổi. Chọn lại mạng trong [2].' }
+    Set-RestoreServerName $selected
+    return
 }
 
 function Write-RestoreDhcpGuide($network) {

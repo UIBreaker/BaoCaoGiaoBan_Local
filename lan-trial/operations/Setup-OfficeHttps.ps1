@@ -36,7 +36,7 @@ $serverParams = @{
     KeyExportPolicy = 'Exportable'; NotAfter = (Get-Date).AddDays(365)
 }
 if ($null -ne $address) {
-    $serverParams.TextExtension = @("2.5.29.17={text}IPAddress=$commonName&DNS=giaoban.ttytbinhlong.internal")
+    $serverParams.TextExtension = @("2.5.29.17={text}IPAddress=$commonName&DNS=giaoban.ttytbinhlong.internal&DNS=giaoban-ttytbinhlong.local")
 } else {
     $serverParams.DnsName = $commonName
 }

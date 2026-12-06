@@ -198,7 +198,7 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
         Copy-Item -LiteralPath (Join-Path $project $dir) -Destination (Join-Path $stage $dir) -Recurse
     }
     $tools = Join-Path $project 'lan-trial/operations'
-    foreach ($file in 'config.cjs','run.cjs') {
+    foreach ($file in 'config.cjs','run.cjs','mdns.cjs') {
         Copy-Item -LiteralPath (Join-Path $tools $file) -Destination (Join-Path $stage "lan-trial/$file")
     }
     foreach ($file in 'provision.cjs','Setup-OfficeHttps.ps1','Use-LocalMySql.ps1') {

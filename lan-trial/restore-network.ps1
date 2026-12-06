@@ -174,7 +174,8 @@ function Update-RestoreCertificate([string] $restore, [string] $ip) {
         [IO.File]::ReadAllText($hostname).Trim() -eq $ip) {
         $leaf = (Get-PfxData -FilePath $pfx -Password $password).EndEntityCertificates[0]
         if ($leaf.NotAfter -gt (Get-Date).AddDays(14) -and
-            $leaf.DnsNameList.Unicode -contains 'giaoban.ttytbinhlong.internal') { return }
+            $leaf.DnsNameList.Unicode -contains 'giaoban.ttytbinhlong.internal' -and
+            $leaf.DnsNameList.Unicode -contains 'giaoban-ttytbinhlong.local') { return }
     }
 
     $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $restore 'giao-ban-lan-ca.cer'))
@@ -188,7 +189,7 @@ function Update-RestoreCertificate([string] $restore, [string] $ip) {
     if ($signer.NotAfter -lt $expiry) { $expiry = $signer.NotAfter }
     $leaf = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ip" -Signer $signer `
         -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' `
-        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip&DNS=giaoban.ttytbinhlong.internal")
+        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip&DNS=giaoban.ttytbinhlong.internal&DNS=giaoban-ttytbinhlong.local")
     $tempPfx = Join-Path $tls ('server-' + [guid]::NewGuid().ToString('N') + '.pfx')
     try {
         Export-PfxCertificate -Cert $leaf -FilePath $tempPfx -Password $password | Out-Null
@@ -202,6 +203,13 @@ function Update-RestoreCertificate([string] $restore, [string] $ip) {
 function Get-RestoreFirewallName([guid] $adapter) { 'GiaoBan-Restore-LAN-3019-' + $adapter.ToString('N') }
 
 function Test-RestoreFirewall($network, [string] $node) {
+    $mdns = Get-NetFirewallRule -Name ('GiaoBan-mDNS-' + $network.Id.ToString('N')) -ErrorAction SilentlyContinue
+    if (!$mdns -or $mdns.Enabled -ne 'True' -or $mdns.Direction -ne 'Inbound' -or $mdns.Action -ne 'Allow') { return $false }
+    $mdnsPort = $mdns | Get-NetFirewallPortFilter
+    if ($mdnsPort.Protocol -ne 'UDP' -or $mdnsPort.LocalPort -ne '5353' -or
+        ($mdns | Get-NetFirewallAddressFilter).RemoteAddress -ne 'LocalSubnet4' -or
+        ($mdns | Get-NetFirewallApplicationFilter).Program -ne $node -or
+        ($mdns | Get-NetFirewallInterfaceFilter).InterfaceAlias -ne $network.Interface) { return $false }
     $rule = Get-NetFirewallRule -Name (Get-RestoreFirewallName $network.Id) -ErrorAction SilentlyContinue
     if (!$rule -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Profile -ne 'Any') { return $false }
     $ports = $rule | Get-NetFirewallPortFilter
@@ -223,5 +231,9 @@ if ($EnableFirewallFor -ne [guid]::Empty) {
         if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $name }
         New-NetFirewallRule -Name $name -DisplayName 'Giao ban noi bo HTTPS 3019 va 443' -Direction Inbound -Action Allow `
             -Protocol TCP -LocalPort 3019,443 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
+        $mdnsName = 'GiaoBan-mDNS-' + $network.Id.ToString('N')
+        if (Get-NetFirewallRule -Name $mdnsName -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $mdnsName }
+        New-NetFirewallRule -Name $mdnsName -DisplayName 'Giao ban mDNS LAN' -Direction Inbound -Action Allow `
+            -Protocol UDP -LocalPort 5353 -RemoteAddress LocalSubnet4 -InterfaceAlias $network.Interface -Program $NodePath | Out-Null
     }
 }

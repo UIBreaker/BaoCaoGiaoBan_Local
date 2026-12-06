@@ -137,13 +137,14 @@ async function main() {
   if (command === 'check') return trial.enableApp(config);
   const listener = command === 'start' ? webSettings(argument || trial.host) : null;
   if (namedHost) {
-    assert(command === 'start' && namedHost === 'giaoban.ttytbinhlong.internal' && listener.tls,
+    assert(command === 'start' && ['giaoban.ttytbinhlong.internal', 'giaoban-ttytbinhlong.local'].includes(namedHost) && listener.tls,
       'The named endpoint requires the verified LAN HTTPS listener.');
   }
 
   let pool;
   let web;
   let namedWeb;
+  let mdns;
   let shutdown;
   let mysqlProcess;
   try {
@@ -193,22 +194,32 @@ async function main() {
     if (namedHost) {
       namedWeb = createHttpsWeb(tls, namedHost, app).listen(443, ip);
       await once(namedWeb, 'listening');
+      if (namedHost === 'giaoban-ttytbinhlong.local') {
+        mdns = await require('./mdns.cjs').startMdns(ip);
+        fs.writeFileSync(path.join(trial.state, 'mdns-ready-ip.txt'), ip);
+      }
       console.log('Use https://' + namedHost + '/');
     }
     if (authority) console.log('Use https://' + authority);
     console.log(`LAN web listening on ${ip}:${trial.webPort}.`);
-    await Promise.race([
+    const result = await Promise.race([
       new Promise(resolve => {
         shutdown = resolve;
         process.once('SIGINT', shutdown);
         process.once('SIGTERM', shutdown);
       }),
       mysqlProcess.exited,
+      ...(mdns ? [mdns.failed] : []),
     ]);
+    if (result instanceof Error) throw result;
   } finally {
     if (shutdown) {
       process.removeListener('SIGINT', shutdown);
       process.removeListener('SIGTERM', shutdown);
+    }
+    if (mdns) {
+      fs.rmSync(path.join(trial.state, 'mdns-ready-ip.txt'), { force: true });
+      await mdns.shutdown();
     }
     if (namedWeb?.listening) await new Promise(resolve => namedWeb.close(resolve));
     if (web?.listening) await new Promise(resolve => web.close(resolve));

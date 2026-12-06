@@ -9,6 +9,7 @@
     "test": "node lan-trial/smoke.cjs"
   },
   "dependencies": {
+    "@homebridge/ciao": "^1.4.2",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.1",
     "cors": "^2.8.6",

@@ -29,15 +29,17 @@ Các khoa nộp báo cáo trực theo ngày. Phòng Kế hoạch Nghiệp vụ (
 3. **Khởi động** bằng cách quay lại menu, nhập **2** rồi nhấn Enter. Chọn đúng mạng nếu có nhiều lựa chọn. Chọn **Yes** nếu Windows hỏi quyền mở cổng TCP 3019 cho thiết bị cùng mạng.
 4. **Mở trang** khi thấy **Web HTTPS đã sẵn sàng**. Gửi địa chỉ hiển thị cho các khoa, ví dụ `https://192.168.1.9:3019/`. Dịch vụ tiếp tục chạy nền sau khi đóng cửa sổ khởi động.
 
-Mục **[2]** hiện thêm IP, địa chỉ MAC và thông tin thiết bị cấp DHCP của mạng đã chọn. Dùng các giá trị này để tạo **DHCP Reservation** trên router nếu muốn giữ nguyên địa chỉ sau khi khởi động lại máy chủ.
+Mục **[2]** hiện IP và địa chỉ MAC của mạng đã chọn để tra cứu khi cần. Tên `.local` được phát lại theo IP hiện tại mỗi khi khởi động dịch vụ.
 
 ### Tên Giao ban dễ nhớ trong LAN
 
-Mục **[2]** cập nhật riêng dòng `GiaoBan-Local-Name` trong tệp hosts của máy chủ theo IP của card mạng đã chọn, rồi mở `https://giaoban.ttytbinhlong.internal/` bằng HTTPS cổng 443. Windows hỏi quyền quản trị khi cần tạo hoặc đổi ánh xạ này. Cổng 3019 tiếp tục phục vụ cùng ứng dụng và MySQL cục bộ. Khi bật tên trên dịch vụ phiên bản cũ, trình chạy kiểm tra MySQL và các kết nối trước khi khởi động lại.
+Chọn **[2] Chạy Báo Cáo Giao Ban** để mở **https://giaoban-ttytbinhlong.local/**. Máy chủ phát tên bằng mDNS trên card Wi-Fi hoặc Ethernet đã chọn. Thiết bị cùng mạng có hỗ trợ mDNS có thể tự tìm IP của máy chủ mà không cấu hình DNS trên router. Máy chủ cần duy trì cùng card mạng và IP trong phiên chạy; sau khi đổi mạng hoặc IP, tắt dịch vụ và chọn [2] để phát lại địa chỉ mới.
 
-Để máy khoa và điện thoại mở cùng tên, quản trị mạng cần tạo bản ghi A trên DNS nội bộ và cấu hình DHCP để các khoa nhận DNS đó. Nếu IP máy chủ đổi, cập nhật bản ghi A cho các thiết bị đó. Mục [2] kiểm tra DNS và báo rõ trạng thái truy cập qua tên của máy chủ và trạng thái DNS của mạng. Khi mạng chưa nhận tên, các máy khoa có thể dùng link IP cổng 3019 hiện trong terminal.
+Lần đầu Windows hỏi quyền mở HTTPS TCP 443/3019 và mDNS UDP 5353 cho chương trình Node.js trên mạng nội bộ. Với bản cài đã có từ trước, [2] bổ sung thư viện mDNS nếu thiếu, cần Internet trong lượt cập nhật này. Sau khi chuẩn bị đủ thư viện, các lượt chạy dùng LAN.
 
-Tên `.internal` dùng chứng chỉ từ CA nội bộ của máy chủ. Thiết bị cần tin cậy CA này theo hướng dẫn cài chứng chỉ bên dưới. Để máy mới tự tin cậy ngay lần đầu, dùng tên miền công khai có chứng chỉ công khai hoặc nhờ IT phân phối CA trước.
+Chỉ chạy một máy chủ Giao ban với tên này trong cùng mạng. Nếu phát hiện trùng tên, chương trình dừng và báo lỗi. Dùng biểu tượng Giao ban để tắt dịch vụ đúng cách, máy chủ gửi thông báo thu hồi tên mDNS.
+
+HTTPS dùng CA nội bộ của máy chủ. Điện thoại và máy tính cần tin cậy CA theo hướng dẫn bên dưới để tránh cảnh báo chứng chỉ. Nếu Wi-Fi chặn multicast, các máy ở VLAN khác hoặc thiết bị không hỗ trợ mDNS, dùng link IP cổng 3019 được hiển thị trong terminal. Việc thử trên chính máy chủ xác nhận phát tên và mở trang; khả năng truy cập từ điện thoại thực tế cần kiểm tra trên thiết bị đó.
 
 ### Đăng nhập lần đầu
 

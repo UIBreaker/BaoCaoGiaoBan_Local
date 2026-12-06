@@ -65,6 +65,7 @@ Mục **[2]** xuất thư mục `build/restore-ops/chung-chi-thiet-bi-<mã CA>/`
 - **Mở trang** bằng cách bấm đúp biểu tượng Giao ban cạnh đồng hồ Windows hoặc trong mục **^**.
 - **Dừng dịch vụ** bằng cách bấm chuột phải vào biểu tượng, chọn **Tắt dịch vụ** rồi xác nhận.
 - **Chạy lại** bằng cách chọn **[2] Chạy Báo Cáo Giao Ban** trong `Khởi động.cmd`.
+- Khi dừng, web đóng cả hai cổng HTTPS và cho các kết nối còn mở tối đa 5 giây để kết thúc. Nếu chọn [2] ngay sau khi tắt, trình chạy sẽ đợi web cũ đóng cổng trước khi khởi động lại.
 
 ## Sử dụng
 

@@ -26,6 +26,20 @@ function createHttpsWeb(tls, authority, app) {
   });
 }
 
+async function closeWebServers(servers, sockets) {
+  // Browsers can leave a TLS connection open without sending an HTTP request.
+  const deadline = setTimeout(() => {
+    for (const socket of sockets) socket.destroy();
+  }, 5000);
+  try {
+    await Promise.all(servers.filter(Boolean).map(server => new Promise((resolve, reject) => {
+      server.close(error => error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve());
+    })));
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 function webSettings(ip) {
   assert(net.isIPv4(ip) && (ip === trial.host || Object.values(os.networkInterfaces()).flat()
     .some(adapter => !adapter.internal && adapter.address === ip)), 'Supply an IPv4 address on this host.');
@@ -147,6 +161,11 @@ async function main() {
   let mdns;
   let shutdown;
   let mysqlProcess;
+  const sockets = new Set();
+  const trackSocket = socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  };
   try {
     mysqlProcess = await startMysql(config);
     if (command === 'init') {
@@ -190,9 +209,11 @@ async function main() {
     } else {
       web = createHttpsWeb(tls, authority, app).listen(trial.webPort, ip);
     }
+    web.on('connection', trackSocket);
     await once(web, 'listening');
     if (namedHost) {
       namedWeb = createHttpsWeb(tls, namedHost, app).listen(443, ip);
+      namedWeb.on('connection', trackSocket);
       await once(namedWeb, 'listening');
       if (namedHost === 'giaoban-ttytbinhlong.local') {
         mdns = await require('./mdns.cjs').startMdns(ip);
@@ -221,8 +242,7 @@ async function main() {
       fs.rmSync(path.join(trial.state, 'mdns-ready-ip.txt'), { force: true });
       await mdns.shutdown();
     }
-    if (namedWeb?.listening) await new Promise(resolve => namedWeb.close(resolve));
-    if (web?.listening) await new Promise(resolve => web.close(resolve));
+    await closeWebServers([namedWeb, web], sockets);
     if (pool) await pool.end();
     if (mysqlProcess && mysqlProcess.child.exitCode === null) {
       try {

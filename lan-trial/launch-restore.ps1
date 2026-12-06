@@ -191,7 +191,9 @@ function Open-RestoredReport {
         }
     }
 
-    if (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !$mdnsReady -or !$mdnsPackageReady) {
+    if (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !$mdnsReady -or !$mdnsPackageReady -or
+        !([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+            Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' })) {
         $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
         $previous = Get-RestoreWebAddress
         $oldWeb = @($listeners | Where-Object Port -eq $webPort)
@@ -221,7 +223,14 @@ function Open-RestoredReport {
                 Start-Sleep -Milliseconds 250
             } while ($true)
         } elseif ($oldWeb.Count) {
-            throw 'Web cũ vẫn đang mở cổng. Hãy đợi dịch vụ dừng rồi chạy lại.'
+            Write-Host 'Đang đợi web hoàn tất dừng các kết nối HTTPS cũ...'
+            $deadline = (Get-Date).AddSeconds(10)
+            while (Test-WebListener $previous) {
+                if ((Get-Date) -ge $deadline) {
+                    throw 'Web cũ chưa dừng được sau 10 giây. Kiểm tra tiến trình Giao ban giữ cổng 3019 trước khi chạy lại.'
+                }
+                Start-Sleep -Milliseconds 250
+            }
         }
         if (!(Test-Path -LiteralPath (Join-Path $state 'office-tls') -PathType Container)) {
             & (Join-Path $restore 'Setup-OfficeHttps.ps1') -LanIp $ip

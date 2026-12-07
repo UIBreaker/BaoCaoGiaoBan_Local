@@ -54,7 +54,8 @@ a.button{display:block;background:#245cf0;color:white;text-align:center;text-dec
       res.writeHead(403).end(); return;
     }
     if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
-    const route = routes.get(req.url);
+    // QR scanners and messaging apps can append tracking parameters.
+    const route = routes.get(req.url.split('?', 1)[0]);
     if (!route) { res.writeHead(404).end(); return; }
     res.setHeader('Content-Type', route.type);
     res.setHeader('Content-Length', route.body.length);

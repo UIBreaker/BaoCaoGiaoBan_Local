@@ -46,13 +46,32 @@ test('LAN certificate server exposes only matching public CA, profile, instructi
     assert.equal(qr.status, 200); assert(qr.body.toString().startsWith('<svg'));
     assert.equal((await request(server, '/', {}, 'HEAD')).body.length, 0);
     for (const route of ['/api/reports', '/.lan-trial/config.json', '/server.pfx', '/../server.pfx',
-      '/%2e%2e/office-tls/server.pfx', '/giao-ban-lan-ca.cer?file=config.json', '/Cai%20chung%20chi%20Giao%20ban.cmd']) {
+      '/%2e%2e/office-tls/server.pfx', '/Cai%20chung%20chi%20Giao%20ban.cmd']) {
       assert.equal((await request(server, route)).status, 404, route);
     }
     assert.equal((await request(server, '/', {}, 'POST')).status, 405);
     assert.equal((await request(server, '/', { Host: 'untrusted.example' })).status, 403);
     assert.equal((await request(server, '/', { Origin: 'https://untrusted.example' })).status, 403);
     assert.equal((await request(server, '/', { Origin: certificateUrl(ip).slice(0, -1) })).status, 200);
+  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
+test('Zalo tracking parameters preserve the page, QR and exact public downloads', async () => {
+  const server = await createCertificateServer(ip, ca, profile);
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const tracking = '?zarsrc=1303&utm_source=zalo&utm_medium=zalo&utm_campaign=zalo';
+    for (const route of ['/', '/qr.svg', '/giao-ban-lan-ca.cer', '/giao-ban-lan.mobileconfig']) {
+      const original = await request(server, route);
+      for (const query of [tracking, '?file=../../office-tls/server.pfx']) {
+        const decorated = await request(server, route + query);
+        assert.equal(decorated.status, 200, route + query);
+        assert.equal(decorated.headers['content-type'], original.headers['content-type']);
+        assert.deepEqual(decorated.body, original.body);
+      }
+    }
+    assert.equal((await request(server, '/server.pfx' + tracking)).status, 404);
+    assert.equal((await request(server, '/.lan-trial/config.json' + tracking)).status, 404);
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 

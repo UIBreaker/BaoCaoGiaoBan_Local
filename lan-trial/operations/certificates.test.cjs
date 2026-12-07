@@ -29,6 +29,7 @@ test('LAN certificate server exposes only matching public CA, profile, instructi
   try {
     const page = await request(server, '/');
     assert.equal(page.status, 200);
+    assert(page.body.toString().includes('Tải chứng chỉ Windows'));
     assert(page.body.toString().includes('Tải chứng chỉ Android'));
     assert(page.body.toString().includes('Tải hồ sơ iPhone'));
     assert(page.body.toString().includes('tin cậy hoàn toàn'));

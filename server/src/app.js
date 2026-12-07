@@ -1,6 +1,9 @@
 const express = require('express');
 const cors = require('cors');
+const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
+const { X509Certificate, createHash } = require('node:crypto');
 const authRoutes = require('./routes/authRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const adminRoutes = require('./routes/adminRoutes');
@@ -28,8 +31,39 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
+const isPrivateIpv4 = ip => net.isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(ip);
+
+function readLanCa() {
+  const caPath = path.resolve(__dirname, '../../giao-ban-lan-ca.cer');
+  if (!fs.existsSync(caPath)) return null;
+  try {
+    const cert = new X509Certificate(fs.readFileSync(caPath));
+    if (!cert.ca || cert.subject !== cert.issuer || !cert.verify(cert.publicKey) ||
+        Date.parse(cert.validFrom) > Date.now() || Date.parse(cert.validTo) <= Date.now()) {
+      return null;
+    }
+    const sha256 = createHash('sha256').update(cert.raw).digest('hex').toUpperCase();
+    return { raw: cert.raw, sha256, root: path.dirname(caPath) };
+  } catch {
+    return null;
+  }
+}
+
+function readWindowsCaInstaller(ca) {
+  const prebuilt = path.join(ca.root, `chung-chi-thiet-bi-${ca.sha256.slice(0, 12)}`, 'Cai chung chi Giao ban.cmd');
+  if (fs.existsSync(prebuilt)) return fs.readFileSync(prebuilt, 'utf8');
+  const templatePath = path.join(ca.root, 'lan-trial', 'windows-ca-installer.cmd');
+  if (!fs.existsSync(templatePath)) return null;
+  return fs.readFileSync(templatePath, 'utf8')
+    .replace(/__GIAOBAN_CA_BASE64__/g, ca.raw.toString('base64'))
+    .replace(/__GIAOBAN_CA_SHA256__/g, ca.sha256)
+    .replace(/\r?\n/g, '\r\n');
+}
+
 app.use((req, res, next) => {
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'");
+  const localIp = (req.socket?.localAddress || '').replace(/^::ffff:/, '');
+  const connectSrc = isPrivateIpv4(localIp) ? `'self' https://${localIp}:3019` : "'self'";
+  res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${connectSrc}; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'`);
   next();
 });
 
@@ -39,6 +73,44 @@ app.get('/api', (req, res) => {
     message: 'Hệ thống API Báo cáo Giao ban đang hoạt động bình thường',
     timestamp: new Date().toISOString()
   });
+});
+
+app.get('/api/system/ca-status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ca = readLanCa();
+  if (!ca) return res.json({ available: false });
+  const installer = readWindowsCaInstaller(ca);
+  const localIp = (req.socket?.localAddress || '').replace(/^::ffff:/, '');
+  const hostHeader = String(req.headers.host || '').toLowerCase();
+  const altAuthority = isPrivateIpv4(localIp) ? `${localIp}:3019` : null;
+  const probeUrl = altAuthority && hostHeader !== altAuthority ? `https://${altAuthority}/api` : null;
+  res.json({
+    available: true,
+    sha256: ca.sha256,
+    probeUrl,
+    downloadUrl: installer ? '/api/system/windows-ca-installer' : '/api/system/ca-cert',
+    filename: installer ? 'Cai chung chi Giao ban.cmd' : 'giao-ban-lan-ca.cer',
+    isInstaller: Boolean(installer),
+  });
+});
+
+app.get('/api/system/windows-ca-installer', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ca = readLanCa();
+  const installer = ca && readWindowsCaInstaller(ca);
+  if (!installer) return res.status(404).json({ success: false, error: 'Không tìm thấy trình cài CA Windows.' });
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="Cai chung chi Giao ban.cmd"');
+  res.send(installer);
+});
+
+app.get('/api/system/ca-cert', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ca = readLanCa();
+  if (!ca) return res.status(404).json({ success: false, error: 'Không tìm thấy chứng chỉ CA.' });
+  res.setHeader('Content-Type', 'application/pkix-cert');
+  res.setHeader('Content-Disposition', 'attachment; filename="giao-ban-lan-ca.cer"');
+  res.send(ca.raw);
 });
 
 const { getLatestChangelog } = require('./controllers/changelogController');

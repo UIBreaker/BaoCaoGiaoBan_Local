@@ -29,12 +29,14 @@ async function createCertificateServer(ip, caBytes, profileBytes) {
   const html = `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cài chứng chỉ Giao ban Bình Long</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f3f7fc;color:#102c52;font:16px/1.65 system-ui,sans-serif}
-main{max-width:820px;margin:40px auto;padding:24px}header{padding:28px;border-radius:22px;background:#102c52;color:white}h1{font-size:28px;line-height:1.3;margin:10px 0}h2{font-size:21px;margin-top:0}
-.label{font-size:13px;letter-spacing:.08em;color:#a5ddff}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px 0}section,.note{padding:24px;background:white;border:1px solid #dce6f3;border-radius:18px}
-a.button{display:block;background:#245cf0;color:white;text-align:center;text-decoration:none;font-weight:700;padding:13px;border-radius:12px}a.apple{background:#087c69}ol{padding-left:22px}li{margin:10px 0}code{overflow-wrap:anywhere;font-size:12px}.qr{display:block;width:240px;max-width:100%;margin:10px auto}.note p{margin:8px 0}footer{text-align:center;margin:24px 0}
-@media(max-width:620px){main{margin:0;padding:16px}.grid{grid-template-columns:1fr}h1{font-size:25px}}</style>
-<main><header><div class="label">TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG</div><h1>Cài chứng chỉ Giao ban</h1><p>Chọn điện thoại của bạn. Tệp được tải trực tiếp từ máy chủ trong mạng cơ quan.</p></header>
-<div class="grid"><section><h2>Android</h2><a class="button" href="/giao-ban-lan-ca.cer" download>Tải chứng chỉ Android</a>
+main{max-width:960px;margin:40px auto;padding:24px}header{padding:28px;border-radius:22px;background:#102c52;color:white}h1{font-size:28px;line-height:1.3;margin:10px 0}h2{font-size:21px;margin-top:0}
+.label{font-size:13px;letter-spacing:.08em;color:#a5ddff}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:20px 0}section,.note{padding:24px;background:white;border:1px solid #dce6f3;border-radius:18px}
+a.button{display:block;background:#245cf0;color:white;text-align:center;text-decoration:none;font-weight:700;padding:13px;border-radius:12px}a.win{background:#0f5cc0}a.apple{background:#087c69}ol{padding-left:22px}li{margin:10px 0}code{overflow-wrap:anywhere;font-size:12px}.qr{display:block;width:240px;max-width:100%;margin:10px auto}.note p{margin:8px 0}footer{text-align:center;margin:24px 0}
+@media(max-width:780px){main{margin:0;padding:16px}.grid{grid-template-columns:1fr}h1{font-size:25px}}</style>
+<main><header><div class="label">TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG</div><h1>Cài chứng chỉ Giao ban</h1><p>Chọn thiết bị của bạn. Tệp được tải trực tiếp từ máy chủ trong mạng cơ quan.</p></header>
+<div class="grid"><section><h2>Windows</h2><a class="button win" href="/giao-ban-lan-ca.cer" download>Tải chứng chỉ Windows</a>
+<ol><li>Tải tệp <b>giao-ban-lan-ca.cer</b> và bấm đúp để mở.</li><li>Bấm <b>Install Certificate</b> → <b>Current User</b> → <b>Next</b>.</li><li>Chọn <b>Place all certificates in the following store</b> → <b>Browse</b> → <b>Trusted Root Certification Authorities</b> → <b>OK</b> → <b>Finish</b> → <b>Yes</b>.</li><li>Đóng hẳn Chrome/Edge rồi mở lại Giao ban.</li></ol></section>
+<section><h2>Android</h2><a class="button" href="/giao-ban-lan-ca.cer" download>Tải chứng chỉ Android</a>
 <ol><li>Lưu tệp <b>giao-ban-lan-ca.cer</b> vào điện thoại.</li><li>Trong Cài đặt, tìm <b>Cài đặt chứng chỉ → Chứng chỉ CA</b>. Tên mục có thể khác theo hãng.</li><li>Nhập mã khóa màn hình, chọn tệp vừa tải và xác nhận cài CA của cơ quan.</li><li>Đóng rồi mở lại Chrome và vào Giao ban.</li></ol></section>
 <section><h2>iPhone / iPad</h2><a class="button apple" href="/giao-ban-lan.mobileconfig">Tải hồ sơ iPhone</a>
 <ol><li>Mở trang này bằng <b>Safari</b>, bấm tải hồ sơ và chọn Cho phép.</li><li>Vào <b>Cài đặt → Hồ sơ đã tải về → Cài đặt</b>, nhập mật mã iPhone.</li><li>Vào <b>Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận</b>.</li><li>Bật <b>tin cậy hoàn toàn</b> cho Giao Ban LAN CA, rồi mở Giao ban bằng Safari.</li></ol></section></div>

@@ -283,7 +283,7 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
     foreach ($dir in 'client','server','database','lan-trial') {
         New-Item -ItemType Directory -Path (Join-Path $stage $dir) | Out-Null
     }
-    foreach ($file in 'package.json','package-lock.json','database/schema.sql','lan-trial/schema-extension.sql',
+    foreach ($file in 'package.json','package-lock.json','database/schema.sql','lan-trial/schema-extension.sql','lan-trial/windows-ca-installer.cmd',
         'client/package.json','client/package-lock.json','client/index.html','client/vite.config.js','client/jsconfig.json') {
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination (Join-Path $stage $file)
     }

@@ -64,7 +64,7 @@ a.button{display:block;background:#245cf0;color:white;text-align:center;text-dec
   });
 }
 
-async function printCertificateQr(ip) {
+async function printCertificateQr(ip, json = false) {
   const url = certificateUrl(ip);
   const expected = new X509Certificate(fs.readFileSync(path.join(__dirname, '..', 'giao-ban-lan-ca.cer'))).raw;
   await new Promise((resolve, reject) => {
@@ -84,23 +84,27 @@ async function printCertificateQr(ip) {
     request.on('timeout', () => request.destroy(new Error('Certificate download timeout.')));
     request.on('error', reject);
   });
-  console.log('\n  QUET QR DE CAI CHUNG CHI DIEN THOAI\n');
   const { modules } = QRCode.create(url, { errorCorrectionLevel: 'M' });
   const black = (x, y) => x >= 0 && y >= 0 && x < modules.size && y < modules.size && modules.data[y * modules.size + x];
+  const rows = [];
   // Four white modules around the code keep it readable on dark terminals.
   for (let y = -4; y < modules.size + 4; y += 2) {
     let line = '';
     for (let x = -4; x < modules.size + 4; x++) {
       line += black(x, y) ? (black(x, y + 1) ? '█' : '▀') : (black(x, y + 1) ? '▄' : ' ');
     }
-    console.log('\x1b[30;47m' + line + '\x1b[0m');
+    rows.push(line);
   }
+  const fingerprint = createHash('sha256').update(expected).digest('hex').toUpperCase();
+  if (json) { console.log(JSON.stringify({ url, fingerprint, rows })); return; }
+  console.log('\n  QUET QR DE CAI CHUNG CHI DIEN THOAI\n');
+  for (const line of rows) console.log('\x1b[30;47m' + line + '\x1b[0m');
   console.log('Link: ' + url);
-  console.log('SHA-256 CA: ' + createHash('sha256').update(expected).digest('hex').toUpperCase());
+  console.log('SHA-256 CA: ' + fingerprint);
 }
 
 if (require.main === module) {
-  printCertificateQr(process.argv[2]).catch(error => { console.error(error.message); process.exitCode = 1; });
+  printCertificateQr(process.argv[2], process.argv[3] === '--json').catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 
 module.exports = { port, certificateUrl, createCertificateServer };

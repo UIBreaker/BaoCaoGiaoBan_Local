@@ -74,10 +74,10 @@ function Get-OperationsZip([string] $project, [string] $package, [string] $url, 
     if ((Get-OperationsSha256 $zip) -ne $sha256) {
         throw "Gói $package không đúng mã kiểm tra. Hãy bỏ tệp $zip và chạy lại Setup."
     }
-    Write-Host "Đang giải nén $package..."
     $id = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $folder "$package-unpack-$id"
     New-Item -ItemType Directory -Path $stage | Out-Null
+    Write-Host '  Đang giải nén thành phần cài đặt...' -ForegroundColor Gray
     & tar.exe -xf $zip -C $stage --strip-components 1
     $executable = Join-Path $stage $entryPoint
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $executable -PathType Leaf)) {
@@ -125,23 +125,22 @@ function Confirm-OperationsMySql([string] $mysql, [string] $project) {
 
 function Install-OperationsPackages([string] $runtime, [string] $node, [switch] $Client) {
     $bin = Split-Path $node -Parent
-    $npm = Join-Path $bin 'npm.cmd'
+    $npm = Join-Path $bin 'node_modules\npm\bin\npm-cli.js'
+    if (!(Test-Path -LiteralPath $npm -PathType Leaf)) { throw 'Thiếu chương trình npm trong bộ Node.js. Hãy kiểm tra lại cài đặt Node.js.' }
+    $log = Join-Path $runtime 'setup-tools.log'
     $previousPath = $env:Path
     $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
     Push-Location -LiteralPath $runtime
     try {
         $env:Path = "$bin;$previousPath"
-        Write-Host '  Đang cài thư viện máy chủ...'
-        & $npm ci --ignore-scripts --no-audit --no-fund --loglevel error
-        if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện máy chủ. Hãy kiểm tra Internet và thử lại.' }
+        $result = Invoke-GiaoBanProcess $node @($npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel', 'error') $runtime $log 'Cài thư viện máy chủ'
+        if ($result.ExitCode -ne 0) { throw "Không cài được thư viện máy chủ. Kiểm tra Internet và nhật ký $log." }
         if ($Client) {
-            Write-Host '  Đang cài thư viện giao diện...'
-            & $npm --prefix client ci --ignore-scripts --no-audit --no-fund --loglevel error
-            if ($LASTEXITCODE -ne 0) { throw 'Không cài được thư viện giao diện. Hãy kiểm tra Internet và thử lại.' }
+            $result = Invoke-GiaoBanProcess $node @($npm, '--prefix', 'client', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel', 'error') $runtime $log 'Cài thư viện giao diện'
+            if ($result.ExitCode -ne 0) { throw "Không cài được thư viện giao diện. Kiểm tra Internet và nhật ký $log." }
             $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
-            Write-Host '  Đang dựng giao diện Giao ban...'
-            & $npm --prefix client run build --silent -- --logLevel warn
-            if ($LASTEXITCODE -ne 0) { throw 'Không tạo được giao diện Giao ban.' }
+            $result = Invoke-GiaoBanProcess $node @($npm, '--prefix', 'client', 'run', 'build', '--silent', '--', '--logLevel', 'warn') $runtime $log 'Chuẩn bị giao diện Giao ban'
+            if ($result.ExitCode -ne 0) { throw "Không tạo được giao diện Giao ban. Xem nhật ký $log." }
         }
     } finally {
         $env:Path = $previousPath
@@ -335,8 +334,6 @@ function Test-OperationsPackages([string] $runtime, [string] $node) {
 }
 
 function Prepare-OperationsProject([string] $project, [string] $runtime) {
-    Write-Host ""
-    Write-Host '  Tiến độ tính theo số bước đã hoàn tất.' -ForegroundColor Gray
     Write-GiaoBanStep 1 5 'Kiểm tra máy và thư mục dự án'
     if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
     $installed = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf

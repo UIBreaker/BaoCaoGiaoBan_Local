@@ -71,6 +71,10 @@ Mục **[2]** xuất thư mục `build/restore-ops/chung-chi-thiet-bi-<mã CA>/`
 - **Chạy lại** bằng cách chọn **[2] Chạy Báo Cáo Giao Ban** trong `Khởi động.cmd`.
 - Khi dừng, web đóng cả hai cổng HTTPS và cho các kết nối còn mở tối đa 5 giây để kết thúc. Nếu chọn [2] ngay sau khi tắt, trình chạy sẽ đợi web cũ đóng cổng trước khi khởi động lại.
 
+Logo Giao ban cạnh đồng hồ có màu khi dịch vụ chạy, chuyển đen trắng khi đang tắt hoặc đã dừng. Nhấp phải logo để mở trang, tắt dịch vụ, mở bộ chứng chỉ hoặc xem nhật ký khởi động. Sau khi cập nhật mã nguồn, chọn [2] để tự nạp lại biểu tượng cũ của đúng thư mục dự án.
+
+Terminal hiển thị tiến độ theo bước, vòng chờ và thời gian thực. Địa chỉ truy cập cùng QR được giữ trên màn hình; thông tin kỹ thuật chuyển vào `build/restore-ops/.lan-trial/launcher-ui.log`. Chi tiết cài thư viện nằm trong `build/restore-ops/setup-tools.log`. Khi lỗi, terminal vẫn nêu bước đang thực hiện và thông báo lỗi.
+
 ## Sử dụng
 
 ### Tài khoản khoa

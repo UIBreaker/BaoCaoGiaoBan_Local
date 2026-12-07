@@ -11,6 +11,7 @@ $networkScript = Join-Path $PSScriptRoot 'restore-network.ps1'
 . $networkScript
 . (Join-Path $PSScriptRoot 'terminal-ui.ps1')
 . (Join-Path $PSScriptRoot 'prepare-operations.ps1')
+. (Join-Path $PSScriptRoot 'tray-icons.ps1')
 $webPort = 3019
 $project = Split-Path -Parent $PSScriptRoot
 $restore = Join-Path $project 'build\restore-ops'
@@ -73,6 +74,9 @@ function Show-RestoreTray {
 
     try {
         Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $logo = Join-Path $project 'client\public\favicon.png'
+        $activeLogo = New-GiaoBanTrayIcon $logo
+        $inactiveLogo = New-GiaoBanTrayIcon $logo -Monochrome
         $menu = [Windows.Forms.ContextMenuStrip]::new()
         $status = $menu.Items.Add('Đang kiểm tra Giao ban...')
         $status.Enabled = $false
@@ -80,6 +84,18 @@ function Show-RestoreTray {
         $trayState = @{ Url = $null }
         $open.Add_Click({ if ($trayState.Url) { Start-Process $trayState.Url } })
         $stop = $menu.Items.Add('Tắt dịch vụ')
+        $menu.Items.Add([Windows.Forms.ToolStripSeparator]::new()) | Out-Null
+        $menu.Items.Add('Chứng chỉ cho thiết bị').Add_Click({
+            $publicCa = Join-Path $restore 'giao-ban-lan-ca.cer'
+            if (Test-Path -LiteralPath $publicCa) {
+                $folder = Join-Path $restore ('chung-chi-thiet-bi-' + (Get-OperationsSha256 $publicCa).Substring(0, 12))
+                if (Test-Path -LiteralPath $folder) { Start-Process $folder }
+            }
+        })
+        $menu.Items.Add('Xem nhật ký khởi động').Add_Click({
+            $log = Join-Path $restore '.lan-trial\launcher-ui.log'
+            if (Test-Path -LiteralPath $log) { Start-Process notepad.exe -ArgumentList ('"{0}"' -f $log) }
+        })
         $menu.Items.Add('Ẩn biểu tượng').Add_Click({ [Windows.Forms.Application]::ExitThread() })
 
         $icon = [Windows.Forms.NotifyIcon]::new()
@@ -105,10 +121,10 @@ function Show-RestoreTray {
             $open.Enabled = $web -and $mysql -and !$shutdown.Process
             $stop.Enabled = $mysql -and !$shutdown.Process
             if ($shutdown.Process) {
-                $icon.Icon = [Drawing.SystemIcons]::Warning
+                $icon.Icon = $inactiveLogo
                 $icon.Text = 'Giao ban - Đang tắt dịch vụ'
             } elseif ($open.Enabled) {
-                $icon.Icon = [Drawing.SystemIcons]::Information
+                $icon.Icon = $activeLogo
                 $namedMarker = Join-Path $restore '.lan-trial\mdns-ready-ip.txt'
                 $namedReady = (Test-Path -LiteralPath $namedMarker) -and
                     [IO.File]::ReadAllText($namedMarker).Trim() -eq $trayIp -and (Test-NamedWebListener $trayIp)
@@ -119,9 +135,9 @@ function Show-RestoreTray {
                     } catch { $namedReady = $false }
                 }
                 $trayState.Url = if ($namedReady) { 'https://giaoban-ttytbinhlong.local/' } else { "https://${trayIp}:${webPort}/" }
-                $icon.Text = "Giao ban đang chạy - ${trayIp}:${webPort}"
+                $icon.Text = 'Giao ban - Đang chạy'
             } else {
-                $icon.Icon = [Drawing.SystemIcons]::Warning
+                $icon.Icon = $inactiveLogo
                 $icon.Text = if ($web -or $mysql) { 'Giao ban - Dịch vụ chưa sẵn sàng' } else { 'Giao ban - Dịch vụ đã tắt' }
             }
             $status.Text = $icon.Text
@@ -153,14 +169,38 @@ function Show-RestoreTray {
         if ($shutdown.Process) { $shutdown.Process.Dispose() }
         if ($timer) { $timer.Dispose() }
         if ($icon) { $icon.Dispose() }
+        if ($activeLogo) { $activeLogo.Dispose() }
+        if ($inactiveLogo) { $inactiveLogo.Dispose() }
         if ($menu) { $menu.Dispose() }
         $trayLock.ReleaseMutex()
         $trayLock.Dispose()
     }
 }
 
+function Start-RestoreTray {
+    # Refresh only an older tray owned by this checkout and Windows session.
+    $changed = @((Get-Item -LiteralPath $PSCommandPath).LastWriteTimeUtc,
+        (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'tray-icons.ps1')).LastWriteTimeUtc) | Sort-Object -Descending | Select-Object -First 1
+    $session = (Get-Process -Id $PID).SessionId
+    $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $pattern = '(?i)-File\s+"' + [regex]::Escape($PSCommandPath) + '"\s+-Tray\s*$'
+    try {
+        foreach ($candidate in Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+            Where-Object { $_.SessionId -eq $session -and $_.CommandLine -match $pattern -and $_.CreationDate -and $_.CreationDate.ToUniversalTime() -lt $changed }) {
+            if ((Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -ErrorAction Stop).Sid -ne $userSid) { continue }
+            $current = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $candidate.ProcessId)
+            if ($current.CreationDate -eq $candidate.CreationDate -and $current.CommandLine -eq $candidate.CommandLine) {
+                Stop-Process -Id $candidate.ProcessId -ErrorAction Stop
+            }
+        }
+    } catch { Write-Warning 'Chưa tải lại được biểu tượng cũ. Chọn Ẩn biểu tượng rồi chạy lại [2].' }
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Tray'
+    )
+}
+
 function Open-RestoredReport {
-    Write-GiaoBanStep 1 4 'Kiểm tra chương trình và MySQL cục bộ'
+    Write-GiaoBanStep 1 4 'Kiểm tra hệ thống'
     if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
         throw 'Máy này chưa Setup Giao ban. Hãy chọn [1] Setup dự án trước.'
     }
@@ -172,19 +212,19 @@ function Open-RestoredReport {
         !(Test-OperationsPackages $restore $node)) {
         throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy chọn [1] Setup dự án.'
     }
-    Write-GiaoBanStep 2 4 'Chọn mạng và chuẩn bị HTTPS'
+    Write-GiaoBanStep 2 4 'Chuẩn bị kết nối nội bộ'
     $network = Select-RestoreLanAddress
     $ip = $network.Address
     Set-Location -LiteralPath $restore
     $state = Join-Path $restore '.lan-trial'
+    $uiLog = Join-Path $state 'launcher-ui.log'
     $url = "https://${ip}:${webPort}/"
-    Write-Host "Mạng đang dùng $($network.Interface) ($ip)."
     $namedMarker = Join-Path $state 'mdns-ready-ip.txt'
 
     $mdnsReady = (Test-Path -LiteralPath $namedMarker) -and [IO.File]::ReadAllText($namedMarker).Trim() -eq $ip
     $mdnsPackageReady = Test-Path -LiteralPath (Join-Path $restore 'node_modules\@homebridge\ciao\package.json')
     if (!(Test-RestoreFirewall $network $node)) {
-        Write-Host 'Windows sẽ hỏi một lần để cho phép các máy cùng mạng truy cập Giao ban. Chọn Yes ở hộp thoại UAC.'
+        Write-Host '  Windows cần xác nhận truy cập nội bộ. Chọn Yes khi được hỏi.' -ForegroundColor Yellow
         try {
             $firewall = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
                 '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $networkScript),
@@ -206,8 +246,8 @@ function Open-RestoredReport {
             throw "Cổng $webPort đang được ứng dụng khác sử dụng."
         }
         if ($listeners | Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' }) {
-            & $node $runner check
-            if ($LASTEXITCODE -ne 0) { throw 'Chưa xác minh được MySQL cục bộ để chuyển dịch vụ sang tên Giao ban.' }
+            $result = Invoke-GiaoBanProcess $node @($runner, 'check') $restore $uiLog 'Kiểm tra dữ liệu cục bộ'
+            if ($result.ExitCode -ne 0) { throw 'Chưa xác minh được MySQL cục bộ. Xem nhật ký khởi động.' }
             for ($attempt = 0; $attempt -lt 20; $attempt++) {
                 $busy = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections() |
                     Where-Object { $_.State -eq 'Established' -and $_.LocalEndPoint.Port -in 3019,443 -and
@@ -216,9 +256,8 @@ function Open-RestoredReport {
                 Start-Sleep -Milliseconds 500
             }
             if ($busy.Count) { throw 'Giao ban đang có kết nối. Đợi các khoa hoàn tất rồi chạy lại [2] để bật tên Giao ban.' }
-            Write-Host 'Đang dừng bản khôi phục trước khi chuyển địa chỉ LAN...'
-            & $node $runner stop
-            if ($LASTEXITCODE -ne 0) { throw 'Không dừng được MySQL của bản khôi phục.' }
+            $result = Invoke-GiaoBanProcess $node @($runner, 'stop') $restore $uiLog 'Đóng dịch vụ cũ'
+            if ($result.ExitCode -ne 0) { throw 'Không dừng được MySQL của bản khôi phục.' }
             $deadline = (Get-Date).AddSeconds(15)
             do {
                 $remaining = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
@@ -264,8 +303,7 @@ function Open-RestoredReport {
             Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
         }
 
-        Write-GiaoBanStep 3 4 'Khởi động MySQL và web Giao ban'
-        Write-Host 'Đang đợi MySQL cục bộ 127.0.0.1:33319 và web HTTPS sẵn sàng...'
+        Write-GiaoBanStep 3 4 'Khởi động dịch vụ'
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'
         $errorLog = Join-Path $restore '.lan-trial\launcher-errors.log'
         $arguments = @($runner, 'start', $ip, 'giaoban-ttytbinhlong.local')
@@ -273,54 +311,52 @@ function Open-RestoredReport {
             -WindowStyle Hidden -RedirectStandardOutput $webLog -RedirectStandardError $errorLog -PassThru
         $deadline = (Get-Date).AddSeconds(80)
         $started = Get-Date
-        $showWait = ![Console]::IsOutputRedirected
         while (!(Test-WebListener $ip) -or !(Test-NamedWebListener $ip) -or !(Test-CertificateListener $ip) -or !(Test-Path -LiteralPath $namedMarker)) {
             if ($service.HasExited) { throw "Giao ban dừng khi khởi động. Xem $errorLog và .lan-trial\mysql.log." }
             if ((Get-Date) -ge $deadline) { throw "Giao ban chưa mở cổng $webPort. Xem $errorLog và .lan-trial\mysql.log." }
-            if ($showWait) {
-                $elapsed = [int]((Get-Date) - $started).TotalSeconds
-                Write-Progress -Activity 'Khởi động Giao ban' -Status "Đang đợi dịch vụ · $elapsed giây"
-            }
+            Write-GiaoBanActivity 'Đang khởi động Giao ban' $started
             Start-Sleep -Milliseconds 500
         }
-        if ($showWait) { Write-Progress -Activity 'Khởi động Giao ban' -Completed }
+        Clear-GiaoBanActivity
     } else {
-        Write-GiaoBanStep 3 4 'Kiểm tra web và MySQL đang chạy'
+        Write-GiaoBanStep 3 4 'Kiểm tra dịch vụ đang chạy'
     }
     $url = 'https://giaoban-ttytbinhlong.local/'
-    Write-GiaoBanStep 4 4 'Xác minh HTTPS và chuẩn bị mở trình duyệt'
-    & $node -e $probe $url
-    if ($LASTEXITCODE -ne 0) { throw "Chưa xác minh được HTTPS tại $url." }
+    Write-GiaoBanStep 4 4 'Xác nhận sẵn sàng'
+    $result = Invoke-GiaoBanProcess $node @('-e', $probe, $url) $restore $uiLog 'Xác minh kết nối an toàn'
+    if ($result.ExitCode -ne 0) { throw "Chưa xác minh được HTTPS tại $url. Xem nhật ký khởi động." }
 
-    & $node $runner check
-    if ($LASTEXITCODE -ne 0) { throw 'Chưa xác minh được MySQL của bản khôi phục.' }
+    $result = Invoke-GiaoBanProcess $node @($runner, 'check') $restore $uiLog 'Xác minh dữ liệu cục bộ'
+    if ($result.ExitCode -ne 0) { throw 'Chưa xác minh được MySQL của bản khôi phục. Xem nhật ký khởi động.' }
 
-    Write-Host 'MySQL cục bộ đã sẵn sàng.' -ForegroundColor Green
-    Write-Host "Web HTTPS đã sẵn sàng tại $url" -ForegroundColor Green
-    Write-Host "Địa chỉ các khoa cùng LAN: $url" -ForegroundColor Cyan
-    Write-Host "mDNS đang phát tên theo IP $ip trên $($network.Interface)." -ForegroundColor Green
-    Write-Host "Card mạng $($network.Interface) · MAC $($network.Mac)" -ForegroundColor Gray
-    Write-Host 'Thiết bị cần hỗ trợ mDNS và tin cậy CA nội bộ để HTTPS được xác nhận.' -ForegroundColor Gray
     try {
         $deviceTrust = Export-OperationsDeviceTrust $restore
-        Write-Host "Bộ CA cho IT cài trước trên thiết bị: $deviceTrust" -ForegroundColor Cyan
-        Write-Host "Tệp cài Windows cho máy khoa: $(Join-Path $deviceTrust 'Cai chung chi Giao ban.cmd')" -ForegroundColor Cyan
+        [IO.File]::AppendAllText($uiLog, "`r`nBộ chứng chỉ: $deviceTrust`r`n", [Text.UTF8Encoding]::new($false))
     } catch {
         Write-Warning "Chưa xuất được bộ CA cho thiết bị. Kiểm tra giao-ban-lan-ca.cer trên máy chủ. $($_.Exception.Message)"
     }
-    Write-Host 'QUÉT QR TRÊN ĐIỆN THOẠI ĐỂ TẢI CHỨNG CHỈ' -ForegroundColor Cyan
-    & $node '.\lan-trial\certificates.cjs' $ip
-    if ($LASTEXITCODE -ne 0) { throw 'Chưa xác minh được trang tải CA trong LAN. Kiểm tra cổng 3020 và nhật ký dịch vụ.' }
-    Write-Host 'Trang HTTP chỉ tải CA công khai. Chọn Android hoặc iPhone, đối chiếu mã SHA-256 rồi xác nhận cài trên điện thoại.' -ForegroundColor Gray
-    Write-Host 'Nhật ký khởi động nằm trong build\restore-ops\.lan-trial (mysql.log và launcher-web.log).'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'operations\certificates.cjs') -Destination (Join-Path $restore 'lan-trial\certificates.cjs')
+    $result = Invoke-GiaoBanProcess $node @('.\lan-trial\certificates.cjs', $ip, '--json') $restore $uiLog 'Chuẩn bị mã QR cho điện thoại'
+    if ($result.ExitCode -ne 0) { throw 'Chưa xác minh được trang tải chứng chỉ. Xem nhật ký khởi động.' }
+    $qr = $result.Output | ConvertFrom-Json
+    Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG'
+    Write-Host '  ĐỊA CHỈ DÀNH CHO CÁC KHOA' -ForegroundColor Gray
+    Write-Host "  $url" -ForegroundColor Cyan
+    Write-Host "`n  QUÉT QR ĐỂ CÀI CHỨNG CHỈ ĐIỆN THOẠI`n" -ForegroundColor White
+    foreach ($row in $qr.rows) {
+        Write-Host '    ' -NoNewline
+        Write-Host $row -ForegroundColor Black -BackgroundColor White -NoNewline
+        Write-Host ''
+    }
+    Write-Host "`n  $($qr.url)" -ForegroundColor Cyan
+    Write-Host '  Mã xác minh CA (đối chiếu khi cài):' -ForegroundColor DarkGray
+    Write-Host ('  {0} {1}' -f $qr.fingerprint.Substring(0,32), $qr.fingerprint.Substring(32)) -ForegroundColor DarkGray
+    Write-Host '  Mở bằng Chrome / Safari, chọn Android hoặc iPhone và xác nhận cài.' -ForegroundColor Gray
 
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList @(
-        '-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $PSCommandPath), '-Tray'
-    )
+    Start-RestoreTray
     Start-Process $url
-    Write-GiaoBanComplete 'Web HTTPS đã sẵn sàng'
-    Write-Host 'Dịch vụ chạy nền. Dùng biểu tượng Giao ban cạnh đồng hồ hoặc trong mục ^ để dừng.'
-    Write-Host 'Nếu đổi mạng hoặc IP, tắt dịch vụ rồi chọn [2] để phát lại tên mDNS.' -ForegroundColor Gray
+    Write-Host "`n  Dịch vụ chạy nền sau khi đóng cửa sổ này." -ForegroundColor Green
+    Write-Host '  Nhấp phải logo Giao ban cạnh đồng hồ để tắt, lấy chứng chỉ hoặc xem nhật ký.' -ForegroundColor Gray
 }
 
 if ($Menu) {
@@ -348,6 +384,7 @@ try {
         Open-RestoredReport
     }
 } catch {
+    Clear-GiaoBanActivity
     $stage = if ($script:giaoBanCurrentStep) { " · $script:giaoBanCurrentStep" } else { '' }
     $failure = if ($Setup) { 'SETUP CHƯA HOÀN TẤT' } else { 'CHƯA HOÀN TẤT' }
     Write-Host ""

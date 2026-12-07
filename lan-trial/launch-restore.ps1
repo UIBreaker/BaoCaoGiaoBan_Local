@@ -178,15 +178,13 @@ function Show-RestoreTray {
 }
 
 function Start-RestoreTray {
-    # Refresh only an older tray owned by this checkout and Windows session.
-    $changed = @((Get-Item -LiteralPath $PSCommandPath).LastWriteTimeUtc,
-        (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'tray-icons.ps1')).LastWriteTimeUtc) | Sort-Object -Descending | Select-Object -First 1
+    # ZIP downloads can preserve old timestamps; reload only our own tray.
     $session = (Get-Process -Id $PID).SessionId
     $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $pattern = '(?i)-File\s+"' + [regex]::Escape($PSCommandPath) + '"\s+-Tray\s*$'
     try {
         foreach ($candidate in Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
-            Where-Object { $_.SessionId -eq $session -and $_.CommandLine -match $pattern -and $_.CreationDate -and $_.CreationDate.ToUniversalTime() -lt $changed }) {
+            Where-Object { $_.SessionId -eq $session -and $_.CommandLine -match $pattern -and $_.CreationDate }) {
             if ((Invoke-CimMethod -InputObject $candidate -MethodName GetOwnerSid -ErrorAction Stop).Sid -ne $userSid) { continue }
             $current = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $candidate.ProcessId)
             if ($current.CreationDate -eq $candidate.CreationDate -and $current.CommandLine -eq $candidate.CommandLine) {

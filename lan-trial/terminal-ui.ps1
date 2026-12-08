@@ -95,7 +95,7 @@ function Write-GiaoBanComplete([string] $label, [switch] $Compact) {
 function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
     $actions = @{
         '1' = @{ Title = 'SETUP DỰ ÁN'; Command = '-Setup'; Description = 'Cài đặt và kiểm tra các thành phần cần thiết.' }
-        '2' = @{ Title = 'CHẠY BÁO CÁO GIAO BAN'; Command = '-Start'; Description = 'Bật dịch vụ, mở trang và hiện QR cho điện thoại.' }
+        '2' = @{ Title = 'CHẠY BÁO CÁO GIAO BAN'; Command = '-Start'; Description = 'Bật dịch vụ và mở địa chỉ Giao ban cho các khoa.' }
         '3' = @{ Title = 'SAO LƯU DỮ LIỆU'; Command = '-Backup'; Description = 'Tạo bản sao được bảo vệ bằng mật khẩu.' }
         '4' = @{ Title = 'NHẬP BẢN SAO LƯU'; Command = '-RestoreBackup'; Description = 'Kiểm tra và khôi phục dữ liệu từ bản sao.' }
     }

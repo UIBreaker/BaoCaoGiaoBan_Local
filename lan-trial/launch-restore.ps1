@@ -335,24 +335,10 @@ function Open-RestoredReport {
     } catch {
         Write-Warning "Chưa xuất được bộ CA cho thiết bị. Kiểm tra giao-ban-lan-ca.cer trên máy chủ. $($_.Exception.Message)"
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'operations\certificates.cjs') -Destination (Join-Path $restore 'lan-trial\certificates.cjs')
-    $result = Invoke-GiaoBanProcess $node @('.\lan-trial\certificates.cjs', $ip, '--json') $restore $uiLog 'Chuẩn bị mã QR cho điện thoại'
-    if ($result.ExitCode -ne 0) { throw 'Chưa xác minh được trang tải chứng chỉ. Xem nhật ký khởi động.' }
-    $qr = $result.Output | ConvertFrom-Json
     Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG' -Compact
     Write-Host '  ĐỊA CHỈ DÀNH CHO CÁC KHOA' -ForegroundColor Gray
     Write-Host "  $url" -ForegroundColor Cyan
     Write-Host "  Link IP dự phòng: https://${ip}:${webPort}/" -ForegroundColor DarkGray
-    Write-Host "`n  QUÉT QR ĐỂ CÀI CHỨNG CHỈ ĐIỆN THOẠI`n" -ForegroundColor White
-    foreach ($row in $qr.rows) {
-        Write-Host '    ' -NoNewline
-        Write-Host $row -ForegroundColor Black -BackgroundColor White -NoNewline
-        Write-Host ''
-    }
-    Write-Host "`n  $($qr.url)" -ForegroundColor Cyan
-    Write-Host '  Mã xác minh CA (đối chiếu khi cài):' -ForegroundColor DarkGray
-    Write-Host ('  {0} {1}' -f $qr.fingerprint.Substring(0,32), $qr.fingerprint.Substring(32)) -ForegroundColor DarkGray
-    Write-Host '  Thiết bị đã cài chứng chỉ: mở link Giao ban ở trên.' -ForegroundColor Gray
 
     Start-RestoreTray
     Start-Process $url

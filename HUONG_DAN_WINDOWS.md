@@ -35,7 +35,7 @@ Mục **[2]** hiện IP và địa chỉ MAC của mạng đã chọn để tra 
 
 Chọn **[2] Chạy Báo Cáo Giao Ban** để mở **https://giaoban-ttytbinhlong.local/**. Máy chủ phát tên bằng mDNS trên card Wi-Fi hoặc Ethernet đã chọn. Thiết bị cùng mạng có hỗ trợ mDNS có thể tự tìm IP của máy chủ mà không cấu hình DNS trên router. Máy chủ cần duy trì cùng card mạng và IP trong phiên chạy; sau khi đổi mạng hoặc IP, tắt dịch vụ và chọn [2] để phát lại địa chỉ mới.
 
-Màn hình [2] hiển thị bốn bước ngắn, loại kết nối **Wi-Fi/Ethernet**, tên mạng nếu Windows đọc được và IP hiện tại. Loại kết nối lấy từ loại card mạng thực tế, kể cả khi card đã đổi tên. Nếu có nhiều mạng nội bộ đang kết nối, chọn mạng mà các khoa dùng. Khi sẵn sàng, màn hình hiện link Giao ban, link IP dự phòng và QR cài chứng chỉ; chi tiết kỹ thuật lưu trong nhật ký, mở bằng **Xem nhật ký** ở logo cạnh đồng hồ.
+Màn hình [2] hiển thị bốn bước ngắn, loại kết nối **Wi-Fi/Ethernet**, tên mạng nếu Windows đọc được và IP hiện tại. Loại kết nối lấy từ loại card mạng thực tế, kể cả khi card đã đổi tên. Nếu có nhiều mạng nội bộ đang kết nối, chọn mạng mà các khoa dùng. Khi sẵn sàng, màn hình hiện link Giao ban và link IP dự phòng; chi tiết kỹ thuật lưu trong nhật ký, mở bằng **Xem nhật ký** ở logo cạnh đồng hồ.
 
 Lần đầu Windows hỏi quyền mở HTTPS TCP 443/3019 và mDNS UDP 5353 cho chương trình Node.js trên mạng nội bộ. Với bản cài đã có từ trước, [2] bổ sung thư viện mDNS nếu thiếu, cần Internet trong lượt cập nhật này. Sau khi chuẩn bị đủ thư viện, các lượt chạy dùng LAN.
 
@@ -73,7 +73,7 @@ Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài kho�
 
 Sau khi cài chứng chỉ, mở địa chỉ HTTPS mà máy chủ hiển thị. Nếu IP máy chủ đổi, chọn **[2] Chạy Báo Cáo Giao Ban** và gửi địa chỉ mới. Các thiết bị đã tin cậy CA của máy chủ này tiếp tục dùng chứng chỉ đã cài.
 
-**Quét QR trên Android/iPhone:** khi chọn **[2]**, terminal hiện QR và link `http://<IP-LAN>:3020/`. Điện thoại cùng LAN quét QR bằng Camera hoặc Google Lens, mở trang bằng Chrome/Safari, chọn **Tải chứng chỉ Android** hoặc **Tải hồ sơ iPhone** rồi làm theo hướng dẫn. Trên iPhone cần bật tin cậy hoàn toàn cho CA sau khi cài hồ sơ. Đối chiếu SHA-256 trên trang với terminal máy chủ trước khi cài. Trang HTTP cổng 3020 chỉ phục vụ CA công khai, hồ sơ iPhone, QR và hướng dẫn, không có đăng nhập hoặc API báo cáo. Báo cáo tiếp tục dùng HTTPS `.local`. Trang tải chỉ mở trên IP LAN đã chọn, tường lửa giới hạn cùng subnet và tự dừng cùng dịch vụ Giao ban. QR được tạo tại máy, không cần Internet lúc sử dụng.
+**Chứng chỉ Android/iPhone:** có thể mở trực tiếp `http://<IP-LAN>:3020/` để tải CA công khai hoặc hồ sơ iPhone và xem hướng dẫn cài. Màn hình [2] không còn tạo hay hiển thị QR chứng chỉ. Báo cáo tiếp tục dùng HTTPS `.local`; trang HTTP này chỉ phục vụ tệp chứng chỉ công khai trong LAN.
 
 **Cài nhanh trên máy Windows của khoa:** chạy **[2]** trên máy chủ, chép riêng `Cai chung chi Giao ban.cmd` trong bộ chứng chỉ sang máy khoa rồi bấm đúp. Tệp đã chứa CA công khai của máy chủ, không cần cài dự án trên máy khoa. Windows có thể hỏi xác nhận cài CA. Trình cài báo nếu đã cài và tự mở trang sau khi xác minh HTTPS. CA được cài cho tài khoản Windows đang sử dụng.
 
@@ -88,7 +88,7 @@ Mục **[2]** xuất thư mục `build/restore-ops/chung-chi-thiet-bi-<mã CA>/`
 
 Logo Giao ban cạnh đồng hồ có màu khi dịch vụ chạy, chuyển đen trắng khi đang tắt hoặc đã dừng. Nhấp phải logo để mở trang, tắt dịch vụ, mở bộ chứng chỉ hoặc xem nhật ký khởi động. Sau khi cập nhật mã nguồn, chọn [2] để tự nạp lại biểu tượng cũ của đúng thư mục dự án.
 
-Terminal hiển thị tiến độ theo bước, vòng chờ và thời gian thực. Địa chỉ truy cập cùng QR được giữ trên màn hình; thông tin kỹ thuật chuyển vào `build/restore-ops/.lan-trial/launcher-ui.log`. Chi tiết cài thư viện nằm trong `build/restore-ops/setup-tools.log`. Khi lỗi, terminal vẫn nêu bước đang thực hiện và thông báo lỗi.
+Terminal hiển thị tiến độ theo bước, vòng chờ và thời gian thực. Địa chỉ truy cập được giữ trên màn hình; thông tin kỹ thuật chuyển vào `build/restore-ops/.lan-trial/launcher-ui.log`. Chi tiết cài thư viện nằm trong `build/restore-ops/setup-tools.log`. Khi lỗi, terminal vẫn nêu bước đang thực hiện và thông báo lỗi.
 
 ## Sử dụng
 

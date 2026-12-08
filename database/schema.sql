@@ -10,6 +10,7 @@ CREATE TABLE users (
   department_code VARCHAR(50) NOT NULL,
   department_name NVARCHAR(255) NOT NULL,
   role ENUM('department', 'admin') DEFAULT 'department',
+  reset_zalo_phone VARCHAR(20) DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

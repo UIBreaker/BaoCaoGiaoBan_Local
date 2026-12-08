@@ -114,16 +114,21 @@ const requestPasswordReset = async (req, res, next) => {
   try {
     const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
     if (!username) return res.status(400).json({ success: false, error: 'Vui lòng nhập tên đăng nhập.' });
+    const rawPhone = typeof req.body.zaloPhone === 'string' ? req.body.zaloPhone.trim() : '';
+    const zaloPhone = rawPhone.replace(/[\s().-]/g, '').replace(/^\+?84(?=\d{9}$)/, '0');
+    if (rawPhone.length > 32 || !/^0[35789]\d{8}$/.test(zaloPhone)) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập SĐT Zalo hợp lệ gồm 10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09. Có thể dùng đầu số +84.' });
+    }
     const target = await findLogin(username);
     if (!target) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
 
     const table = target.source === 'core' ? 'users' : 'system_users';
     const [result] = await pool.query(
-      'UPDATE ?? SET reset_requested = 1, reset_requested_at = COALESCE(reset_requested_at, CURRENT_TIMESTAMP) WHERE id = ? AND deleted_at IS NULL',
-      [table, target.account.id]
+      'UPDATE ?? SET reset_requested = 1, reset_requested_at = COALESCE(reset_requested_at, CURRENT_TIMESTAMP), reset_zalo_phone = ? WHERE id = ? AND deleted_at IS NULL',
+      [table, zaloPhone, target.account.id]
     );
     if (!result.affectedRows) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
-    res.json({ success: true, message: 'Đã gửi yêu cầu cấp lại mật khẩu đến quản trị viên phòng KHNV.' });
+    res.json({ success: true, message: 'Đã gửi yêu cầu và SĐT Zalo đến quản trị viên phòng KHNV. Admin sẽ dùng số này để liên hệ với bạn.' });
   } catch (error) {
     next(error);
   }
@@ -152,7 +157,7 @@ const changePassword = async (req, res, next) => {
     }
     const table = source === 'core' ? 'users' : 'system_users';
     const [updated] = await pool.query(
-      "UPDATE ?? SET password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND status = 'active' AND deleted_at IS NULL",
+      "UPDATE ?? SET password_hash = ?, must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, reset_zalo_phone = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND status = 'active' AND deleted_at IS NULL",
       [table, await bcrypt.hash(newPassword, 10), account.id, account.auth_version]
     );
     if (!updated.affectedRows) {
@@ -182,7 +187,7 @@ const getAccountRequestCount = async (req, res, next) => {
 
 const getAccountDirectory = async (req, res, next) => {
   try {
-    const fields = 'id, username, full_name, role, department_code, department_name, status, reset_requested, created_at, auth_version';
+    const fields = 'id, username, full_name, role, department_code, department_name, status, reset_requested, reset_zalo_phone, created_at, auth_version';
     const [[core], [staff]] = await Promise.all([
       pool.query(`SELECT ${fields}, 'core' AS source FROM users WHERE deleted_at IS NULL`),
       pool.query(`SELECT ${fields}, 'system' AS source FROM system_users WHERE deleted_at IS NULL`)
@@ -206,7 +211,7 @@ const getAccountDirectory = async (req, res, next) => {
 const getAllSystemUsers = async (req, res, next) => {
   try {
     const [data] = await pool.execute(
-      `SELECT id, username, full_name, role, department_code, department_name, status, must_change_password, reset_requested, reset_requested_at, last_login_at, created_at, updated_at
+      `SELECT id, username, full_name, role, department_code, department_name, status, must_change_password, reset_requested, reset_requested_at, reset_zalo_phone, last_login_at, created_at, updated_at
        FROM system_users WHERE deleted_at IS NULL
        ORDER BY reset_requested DESC, (status = 'pending') DESC, created_at DESC`
     );
@@ -286,7 +291,7 @@ const changeAccess = (source, remove = false) => async (req, res, next) => {
 
     if (remove) {
       await connection.query(
-        "UPDATE ?? SET deleted_at = CURRENT_TIMESTAMP, password_hash = '', must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ?",
+        "UPDATE ?? SET deleted_at = CURRENT_TIMESTAMP, password_hash = '', must_change_password = 0, reset_requested = 0, reset_requested_at = NULL, reset_zalo_phone = NULL, auth_version = auth_version + 1 WHERE id = ?",
         [table, id]
       );
     } else if (source === 'system' && status === 'suspended') {
@@ -319,7 +324,7 @@ const resetAccount = source => async (req, res, next) => {
     if (!user) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
     const temporaryPassword = randomBytes(15).toString('base64url');
     const [updated] = await pool.query(
-      'UPDATE ?? SET password_hash = ?, must_change_password = 1, reset_requested = 0, reset_requested_at = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND deleted_at IS NULL',
+      'UPDATE ?? SET password_hash = ?, must_change_password = 1, reset_requested = 0, reset_requested_at = NULL, reset_zalo_phone = NULL, auth_version = auth_version + 1 WHERE id = ? AND auth_version = ? AND deleted_at IS NULL',
       [table, await bcrypt.hash(temporaryPassword, 10), id, user.auth_version]
     );
     if (!updated.affectedRows) {

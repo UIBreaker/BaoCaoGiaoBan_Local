@@ -333,6 +333,45 @@ function Test-OperationsPackages([string] $runtime, [string] $node) {
     } finally { Pop-Location }
 }
 
+function Test-OperationsRuntimeListening {
+    return [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
+        Where-Object Port -in 3019,33319)
+}
+
+function Update-OperationsApplicationSource([string] $project, [string] $runtime, [string] $node) {
+    [void](Read-OperationsConfig $runtime $node)
+    $pending = Join-Path $runtime '.lan-trial\source-update-pending'
+    $files = @('package.json', 'package-lock.json', 'client/package.json', 'client/package-lock.json',
+        'client/index.html', 'client/vite.config.js', 'client/jsconfig.json')
+    foreach ($directory in 'server/src', 'client/src', 'client/public') {
+        $files += Get-ChildItem -LiteralPath (Join-Path $project $directory) -Recurse -File |
+            Where-Object { $_.Name -notmatch '\.test\.' } |
+            ForEach-Object { $_.FullName.Substring($project.TrimEnd('\').Length + 1) }
+    }
+    $changed = @($files | Where-Object {
+        $target = Join-Path $runtime $_
+        !(Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-OperationsSha256 (Join-Path $project $_)) -ne (Get-OperationsSha256 $target)
+    })
+    if (!$changed.Count -and !(Test-Path -LiteralPath $pending)) { return [pscustomobject]@{ Changed = $false; DependenciesChanged = $false } }
+    if (Test-OperationsRuntimeListening) {
+        throw 'Có mã nguồn mới. Hãy chọn Tắt dịch vụ ở logo cạnh đồng hồ, rồi chạy lại [1] để cập nhật an toàn.'
+    }
+    $dependenciesChanged = [bool]($changed | Where-Object { $_ -in 'package.json','package-lock.json','client/package.json','client/package-lock.json' })
+    if ((Test-Path -LiteralPath $pending) -and [IO.File]::ReadAllText($pending) -eq 'dependencies') { $dependenciesChanged = $true }
+    [IO.File]::WriteAllText($pending, $(if ($dependenciesChanged) { 'dependencies' } else { 'build' }))
+    Write-Host '  Đang cập nhật mã giao diện và API; dữ liệu được giữ nguyên.' -ForegroundColor Cyan
+    foreach ($relative in $changed) {
+        $target = Join-Path $runtime $relative
+        [void][IO.Directory]::CreateDirectory((Split-Path $target -Parent))
+        Copy-Item -LiteralPath (Join-Path $project $relative) -Destination $target -Force
+    }
+    return [pscustomobject]@{
+        Changed = $true
+        DependenciesChanged = $dependenciesChanged
+    }
+}
+
 function Prepare-OperationsProject([string] $project, [string] $runtime) {
     Write-GiaoBanStep 1 5 'Kiểm tra máy và thư mục dự án'
     if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
@@ -368,12 +407,24 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
             $changed = $true
         }
         Write-GiaoBanStep 4 5 'Kiểm tra thư viện và giao diện'
-        if (!(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
+        $source = Update-OperationsApplicationSource $project $runtime $node
+        if ($source.Changed) { $changed = $true }
+        if ($source.DependenciesChanged -or !(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf) -or
+            ($source.Changed -and !(Test-Path -LiteralPath (Join-Path $runtime 'client\node_modules\vite\bin\vite.js')))) {
             Install-OperationsPackages $runtime $node -Client
             $changed = $true
         } elseif (!(Test-OperationsPackages $runtime $node)) {
-            Install-OperationsPackages $runtime $node
+            Install-OperationsPackages $runtime $node -Client:$source.Changed
             $changed = $true
+        } elseif ($source.Changed) {
+            $npm = Join-Path (Split-Path $node -Parent) 'node_modules\npm\bin\npm-cli.js'
+            $log = Join-Path $runtime 'setup-tools.log'
+            $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
+            try {
+                $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
+                $build = Invoke-GiaoBanProcess $node @($npm, '--prefix', 'client', 'run', 'build', '--silent', '--', '--logLevel', 'warn') $runtime $log 'Cập nhật giao diện Giao ban'
+                if ($build.ExitCode -ne 0) { throw "Chưa dựng được giao diện mới. Xem nhật ký $log rồi chạy lại [1]." }
+            } finally { $env:VITE_RESTORE_ARCHIVE_IMPORT = $previousImport }
         } else {
             Write-Host '  Thư viện và giao diện đã có sẵn.'
         }
@@ -390,5 +441,6 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         !(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
         throw 'Setup chưa tạo đủ thư viện hoặc giao diện.'
     }
+    if ($installed -and $source.Changed) { Remove-Item -LiteralPath (Join-Path $runtime '.lan-trial\source-update-pending') -ErrorAction Stop }
     Show-OperationsSetupResult (!$changed)
 }

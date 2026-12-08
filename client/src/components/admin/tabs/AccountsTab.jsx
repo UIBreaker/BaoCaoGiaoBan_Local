@@ -117,7 +117,36 @@ function AccountActionDialog({ action, busy, error, secret, onCancel, onConfirm 
   );
 }
 
-function AccountRow({ account, onAction, onChangeOwnPassword }) {
+function ResetZaloContact({ phone, username }) {
+  const field = useRef(null);
+  const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState(false);
+  if (!phone) return <span className="accounts-zalo-missing">Yêu cầu cũ chưa có SĐT Zalo</span>;
+  const copyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(phone);
+      setCopied(true);
+      setManualCopy(false);
+    } catch {
+      field.current.focus();
+      field.current.select();
+      setManualCopy(true);
+    }
+  };
+  return (
+    <div className="accounts-zalo-contact">
+      <div className="accounts-zalo-copy">
+        <input ref={field} type="text" readOnly value={phone} aria-label={`SĐT Zalo của ${username}`} />
+        <button type="button" className="accounts-row-button" onClick={copyPhone} aria-label={`Sao chép SĐT Zalo của ${username}`}>
+          {copied ? <FaCheck aria-hidden="true" /> : <FaCopy aria-hidden="true" />} {copied ? 'Đã chép' : 'Sao chép'}
+        </button>
+      </div>
+      <small role="status">{manualCopy ? 'Đã chọn số. Nhấn Ctrl+C để sao chép.' : copied ? 'Đã sao chép SĐT Zalo.' : 'Số do người gửi yêu cầu cung cấp'}</small>
+    </div>
+  );
+}
+
+function AccountRow({ account, onAction, onChangeOwnPassword, showResetContact }) {
   const suspended = account.status === 'suspended';
   const lock = suspended ? actions.unlock : actions.suspend;
   const LockIcon = lock.Icon;
@@ -137,6 +166,9 @@ function AccountRow({ account, onAction, onChangeOwnPassword }) {
           </div>
         </div>
       </td>
+      {showResetContact && <td data-label="Liên hệ Zalo">
+        <ResetZaloContact key={account.reset_zalo_phone || 'missing'} phone={account.reset_zalo_phone} username={account.username} />
+      </td>}
       <td className="accounts-department" data-label="Vai trò / Khoa">
         <span>{roles[account.role] || 'Nhân viên'}</span>
         {account.department_name && <small>{account.department_name}</small>}
@@ -275,7 +307,7 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
   const rows = accounts || [];
   const visible = rows.filter(account => (
     matches[filter](account) && (status === 'all' || account.status === status) &&
-    (!query || normalize([account.username, account.full_name, account.department_name].join(' ')).includes(query))
+    (!query || normalize([account.username, account.full_name, account.department_name, account.reset_zalo_phone].join(' ')).includes(query))
   ));
   const isFiltered = Boolean(query) || status !== 'all';
   const emptyLabel = isFiltered ? 'Không tìm thấy tài khoản phù hợp' : emptyMessages[filter] || 'Chưa có tài khoản';
@@ -315,7 +347,7 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
         <div className="accounts-toolbar">
           <label className="accounts-search">
             <FaSearch aria-hidden="true" />
-            <input type="search" placeholder="Tìm tên, tài khoản hoặc khoa…" aria-label="Tìm tài khoản"
+            <input type="search" placeholder="Tìm tên, tài khoản, khoa hoặc SĐT…" aria-label="Tìm tài khoản"
               value={search} onChange={event => setSearch(event.target.value)} />
           </label>
           <select className="accounts-select" aria-label="Lọc theo trạng thái" value={status} onChange={event => setStatus(event.target.value)}>
@@ -340,11 +372,12 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
           <div className="accounts-table-wrap">
             <table className="accounts-table" aria-label="Danh sách tài khoản">
               <thead><tr>
-                <th scope="col">Tài khoản</th><th scope="col">Vai trò / Khoa</th><th scope="col">Trạng thái</th>
+                <th scope="col">Tài khoản</th>{filter === 'reset' && <th scope="col">Liên hệ Zalo</th>}<th scope="col">Vai trò / Khoa</th><th scope="col">Trạng thái</th>
                 <th scope="col">Kết nối</th><th scope="col" aria-sort="descending">Ngày tạo ↓</th><th scope="col">Thao tác</th>
               </tr></thead>
               <tbody>
                 {visible.map(account => <AccountRow key={`${account.source}:${account.id}`} account={account}
+                  showResetContact={filter === 'reset'}
                   onAction={(type, target) => setAction({ type, account: target })} onChangeOwnPassword={setOwnPassword} />)}
               </tbody>
             </table>

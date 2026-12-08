@@ -137,6 +137,11 @@
 .accounts-status-suspended { color: #5b4d6a; background: #ede9f3; }
 .accounts-status-rejected { color: #a12a32; background: #fdecee; }
 .accounts-reset { display: flex; align-items: center; gap: .28rem; margin-top: .32rem; color: #673a9f; font-size: .7rem; }
+.accounts-zalo-contact { min-width: 12rem; }
+.accounts-zalo-copy { display: flex; align-items: center; gap: .4rem; }
+.accounts-zalo-copy input { width: 7.1rem; min-width: 0; padding: .45rem .5rem; border: 1px solid var(--account-border); border-radius: 7px; background: #f3f7ff; color: #17459c; font: inherit; font-weight: 750; font-variant-numeric: tabular-nums; }
+.accounts-zalo-copy button { gap: .3rem; padding-inline: .5rem; color: #17459c; white-space: nowrap; }
+.accounts-zalo-contact small, .accounts-zalo-missing { display: block; margin-top: .3rem; color: var(--account-muted); font-size: .72rem; }
 
 .accounts-connection { display: inline-flex; align-items: center; gap: .36rem; font-size: .77rem; color: var(--account-muted); white-space: nowrap; }
 .accounts-connection::before { content: ''; width: .47rem; height: .47rem; flex: none; border-radius: 50%; background: #8c9bb1; }
@@ -196,6 +201,7 @@
   .accounts-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .7rem; padding: .85rem 1rem; border-top: 1px solid var(--account-border); }
   .accounts-table tbody td { padding: .18rem 0; border: 0; }
   .accounts-person-cell, .accounts-actions-cell { grid-column: 1 / -1; }
+  .accounts-table td[data-label="Liên hệ Zalo"] { grid-column: 1 / -1; }
   .accounts-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: .15rem; font-size: .7rem; color: var(--account-muted); }
   .accounts-row-button { min-width: 2.65rem; min-height: 2.65rem; }
 }

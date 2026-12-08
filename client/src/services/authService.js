@@ -13,8 +13,8 @@ const authService = {
     const response = await api.post('/auth/register', data);
     return response.data;
   },
-  forgotPassword: async (username) => {
-    const response = await api.post('/auth/forgot-password', { username });
+  forgotPassword: async (username, zaloPhone) => {
+    const response = await api.post('/auth/forgot-password', { username, zaloPhone });
     return response.data;
   },
   changePassword: async (data) => {

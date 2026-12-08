@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   FaKey, 
   FaTimes, 
@@ -14,9 +14,19 @@ import authService from '../../services/authService';
 
 const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
   const [username, setUsername] = useState(initialUsername);
+  const [zaloPhone, setZaloPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setUsername(initialUsername);
+      setZaloPhone('');
+      setSuccessMsg('');
+      setErrorMsg('');
+    }
+  }, [isOpen, initialUsername]);
 
   if (!isOpen) return null;
 
@@ -26,13 +36,17 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
       setErrorMsg('Vui lòng nhập tên đăng nhập của bạn.');
       return;
     }
+    if (!zaloPhone.trim()) {
+      setErrorMsg('Vui lòng nhập SĐT Zalo để admin liên hệ.');
+      return;
+    }
 
     setLoading(true);
     setErrorMsg('');
     setSuccessMsg('');
 
     try {
-      const res = await authService.forgotPassword(username.trim());
+      const res = await authService.forgotPassword(username.trim(), zaloPhone.trim());
       if (res && res.success) {
         setSuccessMsg(res.message || 'Yêu cầu cấp lại mật khẩu đã được gửi đến Admin phòng KHNV.');
       }
@@ -46,6 +60,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
 
   const handleClose = () => {
     setUsername('');
+    setZaloPhone('');
     setSuccessMsg('');
     setErrorMsg('');
     onClose();
@@ -65,9 +80,11 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
       padding: '1.25rem',
       boxSizing: 'border-box'
     }}>
-      <div style={{
+      <div role="dialog" aria-modal="true" aria-labelledby="forgot-password-heading" style={{
         width: '100%',
         maxWidth: '480px',
+        maxHeight: 'calc(100vh - 2.5rem)',
+        overflowY: 'auto',
         backgroundColor: '#FFFFFF',
         borderRadius: '24px',
         boxShadow: '0 25px 60px rgba(15, 44, 89, 0.22), 0 2px 6px rgba(0, 0, 0, 0.04)',
@@ -128,7 +145,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
         </div>
 
         {/* Heading */}
-        <h3 style={{
+        <h3 id="forgot-password-heading" style={{
           fontSize: '1.35rem',
           fontWeight: '800',
           color: '#0F2C59',
@@ -145,7 +162,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
           margin: '0 0 1.25rem 0',
           textAlign: 'center'
         }}>
-          Gửi yêu cầu đến Quản trị viên phòng KHNV để được cấp lại mật khẩu tạm thời
+          Nhập tên đăng nhập và SĐT Zalo để admin phòng KHNV liên hệ cấp lại mật khẩu.
         </p>
 
         {/* Error Alert */}
@@ -213,7 +230,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
             
             {/* Username Input */}
             <div>
-              <label style={{
+              <label htmlFor="forgot-username" style={{
                 fontSize: '0.78rem',
                 fontWeight: '700',
                 color: '#334155',
@@ -232,7 +249,10 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
                   fontSize: '0.9rem'
                 }} />
                 <input
+                  id="forgot-username"
                   type="text"
+                  autoComplete="username"
+                  maxLength={100}
                   placeholder="VD: nguyenvana, Khnv, noi.bvbl..."
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -263,6 +283,21 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
                   required
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="forgot-zalo-phone" style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '0.35rem' }}>
+                SĐT Zalo để admin liên hệ *
+              </label>
+              <input id="forgot-zalo-phone" type="tel" inputMode="tel" autoComplete="tel" required maxLength={32}
+                placeholder="Nhập số điện thoại đang dùng Zalo"
+                value={zaloPhone} onChange={event => setZaloPhone(event.target.value)}
+                aria-describedby="forgot-zalo-hint"
+                style={{ width: '100%', padding: '0.7rem 0.85rem', border: '1.5px solid #E2E8F0', borderRadius: '10px',
+                  fontSize: '0.9rem', backgroundColor: '#F8FAFC', color: '#0F2C59', fontWeight: 600, boxSizing: 'border-box' }} />
+              <small id="forgot-zalo-hint" style={{ display: 'block', marginTop: '0.4rem', color: '#64748B', fontSize: '0.76rem' }}>
+                Nhập số di động 10 chữ số hoặc dùng đầu số +84. Admin sẽ sao chép số này để tìm bạn trên Zalo.
+              </small>
             </div>
 
             {/* Buttons Row */}
@@ -321,7 +356,7 @@ const ForgotPasswordModal = ({ isOpen, onClose, initialUsername = '' }) => {
                   </>
                 ) : (
                   <>
-                    <FaKey /> Gửi Yêu Cầu <FaArrowRight />
+                    Gửi Yêu Cầu <FaArrowRight />
                   </>
                 )}
               </button>

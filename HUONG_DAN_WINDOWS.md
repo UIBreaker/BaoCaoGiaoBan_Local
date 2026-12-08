@@ -41,6 +41,19 @@ Chỉ chạy một máy chủ Giao ban với tên này trong cùng mạng. Nếu
 
 HTTPS dùng CA nội bộ của máy chủ. Điện thoại và máy tính cần tin cậy CA theo hướng dẫn bên dưới để tránh cảnh báo chứng chỉ. Nếu Wi-Fi chặn multicast, các máy ở VLAN khác hoặc thiết bị không hỗ trợ mDNS, dùng link IP cổng 3019 được hiển thị trong terminal. Việc thử trên chính máy chủ xác nhận phát tên và mở trang; khả năng truy cập từ điện thoại thực tế cần kiểm tra trên thiết bị đó.
 
+### Cập nhật mã nguồn trên máy đã có dữ liệu
+
+1. Chọn **[3] Sao lưu dữ liệu**, rồi **Tắt dịch vụ** từ logo cạnh đồng hồ trước khi cập nhật.
+2. Tải mã nguồn mới và chép đè vào thư mục dự án cũ. Giữ nguyên `build/` và `.lan-trial/`.
+3. Chọn **[1] Setup dự án**. Setup so sánh nội dung tệp, cập nhật giao diện/API và dựng lại giao diện khi mã có thay đổi; giữ nguyên cấu hình DB, dữ liệu và CA. Nếu thư viện không đổi và đã đủ, bước dựng giao diện dùng thư viện sẵn có.
+4. Chờ Setup thành công, chọn **[2]** rồi tải lại trang trên các máy khoa. Nếu cập nhật bị gián đoạn, chạy lại **[1]** để hoàn tất trước khi chọn [2].
+
+### Quên mật khẩu qua SĐT Zalo
+
+Tại trang đăng nhập, chọn **Quên mật khẩu**, nhập tên đăng nhập và SĐT Zalo rồi gửi yêu cầu. Số di động Việt Nam gồm 10 chữ số; có thể nhập đầu số +84 và khoảng trắng. Số này được lưu riêng theo yêu cầu cấp lại, giữ nguyên số điện thoại trong hồ sơ tài khoản.
+
+Admin mở **Quản lý tài khoản → Yêu cầu cấp lại mật khẩu**, xem tài khoản cùng cột **Liên hệ Zalo** và bấm **Sao chép** để tìm, trao đổi trực tiếp trên Zalo. Nếu trình duyệt chặn clipboard, ô số sẽ được chọn sẵn để nhấn Ctrl+C. Yêu cầu cũ chưa có số vẫn được hiển thị. Khi mật khẩu được cấp lại hoặc đổi thành công, yêu cầu cùng số liên hệ được xóa khỏi mục chờ xử lý.
+
 ### Đăng nhập lần đầu
 
 Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị **`Khnv`**. Lấy thông tin đăng nhập ban đầu tại `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ. Chỉ gửi cho mỗi khoa thông tin của tài khoản được cấp.

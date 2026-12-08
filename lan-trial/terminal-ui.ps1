@@ -71,24 +71,24 @@ function Write-GiaoBanHeader([string] $subtitle) {
     Write-Host ''
 }
 
-function Write-GiaoBanStep([int] $step, [int] $total, [string] $label) {
+function Write-GiaoBanStep([int] $step, [int] $total, [string] $label, [switch] $Compact) {
     Clear-GiaoBanActivity
     $script:giaoBanCurrentStep = "Bước $step/$total - $label"
     $completed = [math]::Floor(20 * ($step - 1) / $total)
     $percent = [math]::Floor(100 * ($step - 1) / $total)
     $bar = ('━' * $completed) + ('·' * (20 - $completed))
-    Write-Host ''
+    if (!$Compact) { Write-Host '' }
     Write-Host ('  {0:00}/{1:00}  ' -f $step, $total) -ForegroundColor Cyan -NoNewline
     Write-Host $label -ForegroundColor White
-    Write-Host ('         {0}  {1,3}%' -f $bar, $percent) -ForegroundColor DarkCyan
+    if (!$Compact) { Write-Host ('         {0}  {1,3}%' -f $bar, $percent) -ForegroundColor DarkCyan }
 }
 
-function Write-GiaoBanComplete([string] $label) {
+function Write-GiaoBanComplete([string] $label, [switch] $Compact) {
     Clear-GiaoBanActivity
     Write-Host ''
     Write-Host ('  ' + ('─' * 68)) -ForegroundColor DarkCyan
     Write-Host "  ✓  $label" -ForegroundColor Green
-    Write-Host ('     ' + ('━' * 20) + '  100%') -ForegroundColor Green
+    if (!$Compact) { Write-Host ('     ' + ('━' * 20) + '  100%') -ForegroundColor Green }
     Write-Host ''
 }
 

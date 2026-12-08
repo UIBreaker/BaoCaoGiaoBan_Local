@@ -35,6 +35,8 @@ Mục **[2]** hiện IP và địa chỉ MAC của mạng đã chọn để tra 
 
 Chọn **[2] Chạy Báo Cáo Giao Ban** để mở **https://giaoban-ttytbinhlong.local/**. Máy chủ phát tên bằng mDNS trên card Wi-Fi hoặc Ethernet đã chọn. Thiết bị cùng mạng có hỗ trợ mDNS có thể tự tìm IP của máy chủ mà không cấu hình DNS trên router. Máy chủ cần duy trì cùng card mạng và IP trong phiên chạy; sau khi đổi mạng hoặc IP, tắt dịch vụ và chọn [2] để phát lại địa chỉ mới.
 
+Màn hình [2] hiển thị bốn bước ngắn, loại kết nối **Wi-Fi/Ethernet**, tên mạng nếu Windows đọc được và IP hiện tại. Loại kết nối lấy từ loại card mạng thực tế, kể cả khi card đã đổi tên. Nếu có nhiều mạng nội bộ đang kết nối, chọn mạng mà các khoa dùng. Khi sẵn sàng, màn hình hiện link Giao ban, link IP dự phòng và QR cài chứng chỉ; chi tiết kỹ thuật lưu trong nhật ký, mở bằng **Xem nhật ký** ở logo cạnh đồng hồ.
+
 Lần đầu Windows hỏi quyền mở HTTPS TCP 443/3019 và mDNS UDP 5353 cho chương trình Node.js trên mạng nội bộ. Với bản cài đã có từ trước, [2] bổ sung thư viện mDNS nếu thiếu, cần Internet trong lượt cập nhật này. Sau khi chuẩn bị đủ thư viện, các lượt chạy dùng LAN.
 
 Chỉ chạy một máy chủ Giao ban với tên này trong cùng mạng. Nếu phát hiện trùng tên, chương trình dừng và báo lỗi. Dùng biểu tượng Giao ban để tắt dịch vụ đúng cách, máy chủ gửi thông báo thu hồi tên mDNS.

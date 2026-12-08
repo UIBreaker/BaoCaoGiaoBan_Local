@@ -2,10 +2,14 @@
 
 function Get-RestoreLanAddresses {
     foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
+        $kind = if ($adapter.InterfaceType -eq 71) { 'Wi-Fi' } else { 'Ethernet' }
+        $profile = Get-NetConnectionProfile -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | Select-Object -First 1
         foreach ($address in Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue) {
             if (!$address.SkipAsSource -and $address.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
                 [pscustomobject]@{
                     Interface = $adapter.Name
+                    Kind = $kind
+                    NetworkName = $profile.Name
                     Id = [guid] $adapter.InterfaceGuid
                     Index = $adapter.ifIndex
                     Mac = $adapter.MacAddress
@@ -23,7 +27,8 @@ function Select-RestoreLanAddress {
 
     Write-Host 'Máy đang kết nối nhiều mạng. Chọn mạng mà các khoa sẽ dùng.'
     for ($index = 0; $index -lt $addresses.Count; $index++) {
-        Write-Host ('{0}. {1} - {2}' -f ($index + 1), $addresses[$index].Interface, $addresses[$index].Address)
+        $network = $addresses[$index]
+        Write-Host ('  [{0}] {1} | {2} | {3} | {4}' -f ($index + 1), $network.Kind, $network.NetworkName, $network.Interface, $network.Address)
     }
     $number = 0
     do {

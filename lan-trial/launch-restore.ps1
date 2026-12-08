@@ -198,7 +198,7 @@ function Start-RestoreTray {
 }
 
 function Open-RestoredReport {
-    Write-GiaoBanStep 1 4 'Kiểm tra hệ thống'
+    Write-GiaoBanStep 1 4 'Kiểm tra hệ thống' -Compact
     if (!(Test-Path -LiteralPath (Join-Path $restore '.lan-trial\initialized') -PathType Leaf)) {
         throw 'Máy này chưa Setup Giao ban. Hãy chọn [1] Setup dự án trước.'
     }
@@ -210,9 +210,11 @@ function Open-RestoredReport {
         !(Test-OperationsPackages $restore $node)) {
         throw 'Bản Giao ban thiếu MySQL hoặc thư viện. Hãy chọn [1] Setup dự án.'
     }
-    Write-GiaoBanStep 2 4 'Chuẩn bị kết nối nội bộ'
+    Write-GiaoBanStep 2 4 'Chọn mạng và chuẩn bị HTTPS' -Compact
     $network = Select-RestoreLanAddress
     $ip = $network.Address
+    Write-Host "         Kết nối: $($network.Kind)  |  IP: $ip" -ForegroundColor Cyan
+    if ($network.NetworkName) { Write-Host "         Tên mạng: $($network.NetworkName)" -ForegroundColor Gray }
     Set-Location -LiteralPath $restore
     $state = Join-Path $restore '.lan-trial'
     $uiLog = Join-Path $state 'launcher-ui.log'
@@ -301,7 +303,7 @@ function Open-RestoredReport {
             Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
         }
 
-        Write-GiaoBanStep 3 4 'Khởi động dịch vụ'
+        Write-GiaoBanStep 3 4 'Khởi động MySQL Local và web' -Compact
         $webLog = Join-Path $restore '.lan-trial\launcher-web.log'
         $errorLog = Join-Path $restore '.lan-trial\launcher-errors.log'
         $arguments = @($runner, 'start', $ip, 'giaoban-ttytbinhlong.local')
@@ -317,10 +319,10 @@ function Open-RestoredReport {
         }
         Clear-GiaoBanActivity
     } else {
-        Write-GiaoBanStep 3 4 'Kiểm tra dịch vụ đang chạy'
+        Write-GiaoBanStep 3 4 'Kiểm tra MySQL Local và web đang chạy' -Compact
     }
     $url = 'https://giaoban-ttytbinhlong.local/'
-    Write-GiaoBanStep 4 4 'Xác nhận sẵn sàng'
+    Write-GiaoBanStep 4 4 'Xác minh dữ liệu và kết nối HTTPS' -Compact
     $result = Invoke-GiaoBanProcess $node @('-e', $probe, $url) $restore $uiLog 'Xác minh kết nối an toàn'
     if ($result.ExitCode -ne 0) { throw "Chưa xác minh được HTTPS tại $url. Xem nhật ký khởi động." }
 
@@ -337,9 +339,10 @@ function Open-RestoredReport {
     $result = Invoke-GiaoBanProcess $node @('.\lan-trial\certificates.cjs', $ip, '--json') $restore $uiLog 'Chuẩn bị mã QR cho điện thoại'
     if ($result.ExitCode -ne 0) { throw 'Chưa xác minh được trang tải chứng chỉ. Xem nhật ký khởi động.' }
     $qr = $result.Output | ConvertFrom-Json
-    Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG'
+    Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG' -Compact
     Write-Host '  ĐỊA CHỈ DÀNH CHO CÁC KHOA' -ForegroundColor Gray
     Write-Host "  $url" -ForegroundColor Cyan
+    Write-Host "  Link IP dự phòng: https://${ip}:${webPort}/" -ForegroundColor DarkGray
     Write-Host "`n  QUÉT QR ĐỂ CÀI CHỨNG CHỈ ĐIỆN THOẠI`n" -ForegroundColor White
     foreach ($row in $qr.rows) {
         Write-Host '    ' -NoNewline
@@ -349,12 +352,12 @@ function Open-RestoredReport {
     Write-Host "`n  $($qr.url)" -ForegroundColor Cyan
     Write-Host '  Mã xác minh CA (đối chiếu khi cài):' -ForegroundColor DarkGray
     Write-Host ('  {0} {1}' -f $qr.fingerprint.Substring(0,32), $qr.fingerprint.Substring(32)) -ForegroundColor DarkGray
-    Write-Host '  Mở bằng Chrome / Safari, chọn Android hoặc iPhone và xác nhận cài.' -ForegroundColor Gray
+    Write-Host '  Thiết bị đã cài chứng chỉ: mở link Giao ban ở trên.' -ForegroundColor Gray
 
     Start-RestoreTray
     Start-Process $url
     Write-Host "`n  Dịch vụ chạy nền sau khi đóng cửa sổ này." -ForegroundColor Green
-    Write-Host '  Nhấp phải logo Giao ban cạnh đồng hồ để tắt, lấy chứng chỉ hoặc xem nhật ký.' -ForegroundColor Gray
+    Write-Host '  Nhấp phải logo Giao ban cạnh đồng hồ: Tắt dịch vụ / Xem nhật ký.' -ForegroundColor Gray
 }
 
 if ($Menu) {

@@ -251,6 +251,7 @@ const MedicalAuthBackground = () => {
 
       {/* 4. Realistic Top-Left Swaying Tree Foliage (Cành lá cây xanh mát góc trái rung rinh trong gió) */}
       <div
+        className="auth-foliage-left"
         style={{
           position: 'absolute',
           top: '-20px',
@@ -305,6 +306,7 @@ const MedicalAuthBackground = () => {
 
       {/* 5. Top-Right Soft Foliage (Cành lá cây góc phải nhẹ nhàng) */}
       <div
+        className="auth-foliage-right"
         style={{
           position: 'absolute',
           top: '-15px',

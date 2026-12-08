@@ -1071,44 +1071,127 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--focus-ring); }
   }
 }
 
-/* Mobile & Tablet Login Layout */
+/* Floating CA Installer Pill (Desktop & Mobile) */
+.auth-ca-floating {
+  position: absolute;
+  top: 1rem;
+  left: 1.2rem;
+  z-index: 120;
+}
+.auth-ca-pill {
+  background-color: rgba(255, 251, 235, 0.94);
+  border: 1.5px solid #F59E0B;
+  color: #B45309;
+  padding: 0.42rem 0.85rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 15px rgba(180, 83, 9, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: all 0.22s ease;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+.auth-ca-pill:hover {
+  background-color: #FFFFFF;
+  transform: scale(1.04);
+  border-color: #D97706;
+}
+.auth-ca-pill:active {
+  transform: scale(0.97);
+}
+.auth-ca-popover {
+  margin-top: 0.5rem;
+  width: min(320px, calc(100vw - 1.5rem));
+  background-color: rgba(255, 255, 255, 0.97);
+  border: 1.5px solid #BAE6FD;
+  border-radius: 14px;
+  padding: 0.85rem 1rem;
+  box-shadow: 0 12px 32px rgba(15, 44, 89, 0.18);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #0F2C59;
+  font-size: 0.79rem;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+/* Mobile & Tablet Login / Register Layout (Preserves Original Medical Identity) */
 @media (max-width: 992px) {
-  .login-main-grid {
-    grid-template-columns: 1fr !important;
-    gap: 0.85rem !important;
-    padding: 0.75rem 1rem 4.5rem !important;
-    max-width: 460px !important;
-    margin: 0 auto !important;
+  .auth-page-shell {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    width: 100% !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
   }
-  .login-brand-col {
+  .login-main-grid,
+  .auth-main-grid {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+    padding: max(3.35rem, calc(env(safe-area-inset-top) + 2.85rem)) 1rem 1.5rem !important;
+    max-width: 480px !important;
+    margin: 0 auto !important;
+    align-content: start !important;
+    flex: 1 0 auto !important;
+  }
+  .login-brand-col,
+  .auth-brand-col {
     align-items: center !important;
     text-align: center !important;
     max-width: 100% !important;
-    gap: 0.25rem !important;
+    gap: 0.35rem !important;
+  }
+  .auth-logo-wrap {
+    width: 64px !important;
+    height: 64px !important;
+    margin-bottom: 0.15rem !important;
   }
   .login-logo-circle {
-    width: 48px !important;
-    height: 48px !important;
-    padding: 6px !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 7px !important;
     margin-bottom: 0 !important;
   }
   .login-agency-badge {
-    font-size: 0.65rem !important;
-    padding: 0.15rem 0.6rem !important;
-    margin-bottom: 0.15rem !important;
+    font-size: 0.68rem !important;
+    padding: 0.2rem 0.7rem !important;
+    margin-bottom: 0.25rem !important;
+    letter-spacing: 0.5px !important;
   }
   .login-hospital-title {
-    font-size: 1.15rem !important;
-    line-height: 1.2 !important;
-    margin: 0 0 0.1rem 0 !important;
+    font-size: 1.24rem !important;
+    line-height: 1.18 !important;
+    margin: 0 0 0.08rem 0 !important;
+    letter-spacing: 0.5px !important;
   }
-  .login-system-title {
-    font-size: 0.95rem !important;
-    margin: 0 !important;
+  .auth-hospital-sub {
+    font-size: 1.42rem !important;
+    line-height: 1.18 !important;
+    margin: 0 0 0.22rem 0 !important;
+    letter-spacing: 0.7px !important;
   }
-  .login-desc-text {
-    display: none !important;
+  .auth-system-subtitle {
+    display: inline-flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    font-size: 0.78rem !important;
+    line-height: 1.3 !important;
+    margin: 0 auto !important;
+    max-width: 100%;
   }
+  .auth-system-subtitle svg {
+    flex-shrink: 0;
+  }
+  .login-desc-text,
   .login-feature-pills {
     display: none !important;
   }
@@ -1117,9 +1200,9 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--focus-ring); }
     width: 100% !important;
   }
   .login-card-inner {
-    padding: 1.25rem 1.15rem !important;
+    padding: 1.3rem 1.15rem !important;
     border-radius: 20px !important;
-    box-shadow: 0 10px 30px rgba(15, 44, 89, 0.1) !important;
+    box-shadow: 0 14px 36px rgba(15, 44, 89, 0.14), 0 0 0 1px rgba(2, 132, 199, 0.08) !important;
   }
   .login-shield-badge {
     width: 44px !important;
@@ -1130,12 +1213,94 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--focus-ring); }
     font-size: 1.3rem !important;
   }
   .login-card-title {
-    font-size: 1.15rem !important;
+    font-size: 1.18rem !important;
     margin-bottom: 0.15rem !important;
+    white-space: normal !important;
   }
   .login-card-subtitle {
-    font-size: 0.76rem !important;
-    margin-bottom: 0.75rem !important;
+    font-size: 0.78rem !important;
+    margin-bottom: 0.85rem !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .auth-fullscreen-btn {
+    display: none !important;
+  }
+  .auth-ca-floating {
+    top: max(0.75rem, env(safe-area-inset-top));
+    left: 0.75rem;
+  }
+  .auth-ca-pill {
+    padding: 0.42rem 0.78rem;
+    font-size: 0.76rem;
+    min-height: 36px;
+  }
+  .login-input-field,
+  .reg-input-field {
+    font-size: 16px !important;
+    min-height: 46px !important;
+    padding-top: 0.7rem !important;
+    padding-bottom: 0.7rem !important;
+  }
+  .auth-submit-btn {
+    min-height: 48px !important;
+    font-size: 0.94rem !important;
+    border-radius: 12px !important;
+  }
+  .auth-footer {
+    font-size: 0.72rem !important;
+    line-height: 1.4 !important;
+    padding: 0.65rem 1rem max(0.75rem, env(safe-area-inset-bottom)) !important;
+  }
+  .auth-footer-with-ai {
+    padding-right: 4rem !important;
+    text-align: left !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .login-main-grid,
+  .auth-main-grid {
+    padding: max(3.2rem, calc(env(safe-area-inset-top) + 2.75rem)) 0.75rem 2.2rem !important;
+    gap: 0.85rem !important;
+  }
+  .auth-logo-wrap {
+    width: 56px !important;
+    height: 56px !important;
+  }
+  .login-hospital-title {
+    font-size: 1.12rem !important;
+  }
+  .auth-hospital-sub {
+    font-size: 1.28rem !important;
+  }
+  .login-card-inner {
+    padding: 1.15rem 1rem !important;
+    border-radius: 18px !important;
+  }
+  .login-system-badges {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.55rem !important;
+  }
+  .login-system-badges > * {
+    padding: 0.55rem 0.45rem !important;
+    min-height: 64px;
+    justify-content: center;
+  }
+  .reg-password-grid {
+    grid-template-columns: 1fr !important;
+    gap: 0.65rem !important;
+  }
+  .auth-foliage-left {
+    width: 185px !important;
+    height: 220px !important;
+    opacity: 0.75;
+  }
+  .auth-foliage-right {
+    width: 155px !important;
+    height: 180px !important;
+    opacity: 0.75;
   }
 }
 

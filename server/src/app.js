@@ -60,6 +60,37 @@ function readWindowsCaInstaller(ca) {
     .replace(/\r?\n/g, '\r\n');
 }
 
+function readMobileProfile(ca) {
+  const profilePath = path.join(ca.root, 'giao-ban-lan.mobileconfig');
+  if (fs.existsSync(profilePath)) {
+    const profile = fs.readFileSync(profilePath, 'utf8');
+    const payloads = [...profile.matchAll(/<data>\s*([A-Za-z0-9+/=\s]+)\s*<\/data>/g)];
+    if (payloads.length === 1 && Buffer.from(payloads[0][1], 'base64').equals(ca.raw) &&
+        profile.includes('<string>com.apple.security.root</string>')) {
+      return profile;
+    }
+  }
+  const caBase64 = ca.raw.toString('base64');
+  const suffix = ca.sha256.slice(0, 12).toLowerCase();
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>vn.giaoban.lan.${suffix}</string>
+<key>PayloadUUID</key><string>${suffix}-0000-4000-8000-000000000001</string>
+<key>PayloadDisplayName</key><string>Giao Ban LAN</string>
+<key>PayloadContent</key><array><dict>
+<key>PayloadType</key><string>com.apple.security.root</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>vn.giaoban.lan.${suffix}.root</string>
+<key>PayloadUUID</key><string>${suffix}-0000-4000-8000-000000000002</string>
+<key>PayloadDisplayName</key><string>Giao Ban LAN CA</string>
+<key>PayloadCertificateFileName</key><string>giao-ban-lan-ca.cer</string>
+<key>PayloadContent</key><data>${caBase64}</data>
+</dict></array></dict></plist>`;
+}
+
 app.use((req, res, next) => {
   const localIp = (req.socket?.localAddress || '').replace(/^::ffff:/, '');
   const connectSrc = isPrivateIpv4(localIp) ? `'self' https://${localIp}:3019` : "'self'";
@@ -91,6 +122,8 @@ app.get('/api/system/ca-status', (req, res) => {
     downloadUrl: installer ? '/api/system/windows-ca-installer' : '/api/system/ca-cert',
     filename: installer ? 'Cai chung chi Giao ban.cmd' : 'giao-ban-lan-ca.cer',
     isInstaller: Boolean(installer),
+    certUrl: '/api/system/ca-cert',
+    mobileProfileUrl: '/api/system/mobile-profile',
   });
 });
 
@@ -111,6 +144,15 @@ app.get('/api/system/ca-cert', (req, res) => {
   res.setHeader('Content-Type', 'application/pkix-cert');
   res.setHeader('Content-Disposition', 'attachment; filename="giao-ban-lan-ca.cer"');
   res.send(ca.raw);
+});
+
+app.get('/api/system/mobile-profile', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ca = readLanCa();
+  if (!ca) return res.status(404).json({ success: false, error: 'Không tìm thấy hồ sơ CA cho iPhone/iPad.' });
+  res.setHeader('Content-Type', 'application/x-apple-aspen-config');
+  res.setHeader('Content-Disposition', 'attachment; filename="giao-ban-lan.mobileconfig"');
+  res.send(readMobileProfile(ca));
 });
 
 const { getLatestChangelog } = require('./controllers/changelogController');

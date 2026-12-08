@@ -24,14 +24,14 @@ import {
   FaHospital,
   FaMicroscope,
   FaExpand,
-  FaCompress,
-  FaDownload
+  FaCompress
 } from 'react-icons/fa';
 import { APP_VERSION } from '../config/version';
 import AIAssistant from '../components/common/AIAssistant';
 import ForgotPasswordModal from '../components/auth/ForgotPasswordModal';
 import ChangePasswordModal from '../components/auth/ChangePasswordModal';
 import HospitalPortalIntro from '../components/auth/HospitalPortalIntro';
+import CaInstallButton from '../components/auth/CaInstallButton';
 import MedicalAuthBackground from '../components/common/MedicalAuthBackground';
 import VersionChangelogModal from '../components/common/VersionChangelogModal';
 import changelogService, { DEFAULT_V2_CHANGELOG } from '../services/changelogService';
@@ -142,46 +142,8 @@ const LoginPage = () => {
   const [mustChangePasswordData, setMustChangePasswordData] = useState({ isOpen: false, username: '', fullName: '' });
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [latestChangelog, setLatestChangelog] = useState(DEFAULT_V2_CHANGELOG);
-  const [windowsCa, setWindowsCa] = useState(null);
-  const [showCaGuide, setShowCaGuide] = useState(false);
 
   useEffect(() => () => credentialRequest.current?.abort(), []);
-
-  // Show the 1-click Windows CA installer button only on Windows over HTTPS when the CA is not yet trusted.
-  useEffect(() => {
-    if (!/Windows/i.test(navigator.userAgent || '') || window.location.protocol !== 'https:') return;
-    let active = true;
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch('/api/system/ca-status', { cache: 'no-store', signal: controller.signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!active || !data?.available) return;
-        if (data.probeUrl) {
-          const probe = new AbortController();
-          const timer = setTimeout(() => probe.abort(), 4000);
-          try {
-            await fetch(data.probeUrl, { mode: 'no-cors', cache: 'no-store', signal: probe.signal });
-            return; // TLS handshake succeeded on alternate port => Windows already trusts this CA.
-          } catch {
-            // TLS failed => CA is not trusted on this Windows machine yet.
-          } finally {
-            clearTimeout(timer);
-          }
-        } else {
-          try {
-            if (localStorage.getItem(`giaoban_ca_installed_${data.sha256}`)) return;
-          } catch {}
-        }
-        if (active) setWindowsCa(data);
-      } catch {}
-    })();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -356,7 +318,7 @@ const LoginPage = () => {
   };
 
   return (
-    <div className="full-dvh-screen hide-scrollbar" style={{
+    <div className="full-dvh-screen hide-scrollbar auth-page-shell" style={{
       height: '100vh',
       maxHeight: '100vh',
       width: '100vw',
@@ -451,133 +413,12 @@ const LoginPage = () => {
         </div>
       )}
 
-      {/* Floating Windows CA Installer Button (top-left, auto-hidden once CA is trusted) */}
-      {windowsCa && (
-        <div style={{ position: 'absolute', top: '1rem', left: '1.2rem', zIndex: 99 }}>
-          <button
-            type="button"
-            onClick={() => {
-              const link = document.createElement('a');
-              link.href = windowsCa.downloadUrl;
-              link.download = windowsCa.filename;
-              document.body.appendChild(link);
-              link.click();
-              link.remove();
-              setShowCaGuide(true);
-            }}
-            title="Tải và cài chứng chỉ CA một lần để hết cảnh báo đỏ trên Windows"
-            style={{
-              backgroundColor: 'rgba(255, 251, 235, 0.92)',
-              border: '1.5px solid #F59E0B',
-              color: '#B45309',
-              padding: '0.42rem 0.85rem',
-              borderRadius: '999px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              fontSize: '0.78rem',
-              fontWeight: '800',
-              cursor: 'pointer',
-              boxShadow: '0 4px 15px rgba(180, 83, 9, 0.14)',
-              backdropFilter: 'blur(10px)',
-              transition: 'all 0.22s ease'
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#FFFFFF';
-              e.currentTarget.style.transform = 'scale(1.05)';
-              e.currentTarget.style.borderColor = '#D97706';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'rgba(255, 251, 235, 0.92)';
-              e.currentTarget.style.transform = 'scale(1)';
-              e.currentTarget.style.borderColor = '#F59E0B';
-            }}
-          >
-            <FaShieldAlt />
-            <span>Cài chứng chỉ CA</span>
-          </button>
-
-          {showCaGuide && (
-            <div style={{
-              marginTop: '0.5rem',
-              width: '310px',
-              backgroundColor: 'rgba(255, 255, 255, 0.96)',
-              border: '1.5px solid #BAE6FD',
-              borderRadius: '14px',
-              padding: '0.85rem 1rem',
-              boxShadow: '0 12px 32px rgba(15, 44, 89, 0.18)',
-              backdropFilter: 'blur(14px)',
-              color: '#0F2C59',
-              fontSize: '0.78rem',
-              lineHeight: 1.5
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-                <strong style={{ fontSize: '0.82rem', color: '#0369A1' }}>Cài CA 1 lần cho Windows</strong>
-                <button
-                  type="button"
-                  onClick={() => setShowCaGuide(false)}
-                  aria-label="Đóng hướng dẫn"
-                  style={{ background: 'none', border: 'none', color: '#64748B', cursor: 'pointer', padding: '2px' }}
-                >
-                  <FaTimes />
-                </button>
-              </div>
-              {windowsCa.isInstaller ? (
-                <ol style={{ margin: '0 0 0.65rem', paddingLeft: '1.1rem' }}>
-                  <li>Bấm đúp tệp <strong>{windowsCa.filename}</strong> vừa tải xuống.</li>
-                  <li>Chọn <strong>Yes</strong> khi Windows hỏi xác nhận cài CA.</li>
-                  <li>Đóng hẳn Chrome/Edge rồi mở lại trang để hết cảnh báo đỏ.</li>
-                </ol>
-              ) : (
-                <ol style={{ margin: '0 0 0.65rem', paddingLeft: '1.1rem' }}>
-                  <li>Bấm đúp tệp <strong>{windowsCa.filename}</strong> → <strong>Install Certificate</strong> → <strong>Current User</strong>.</li>
-                  <li>Chọn <strong>Place all certificates in the following store</strong> → <strong>Trusted Root Certification Authorities</strong> → <strong>Yes</strong>.</li>
-                  <li>Đóng hẳn Chrome/Edge rồi mở lại trang.</li>
-                </ol>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                <a
-                  href={windowsCa.downloadUrl}
-                  download={windowsCa.filename}
-                  style={{
-                    color: '#0284C7',
-                    fontWeight: '700',
-                    textDecoration: 'none',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.3rem'
-                  }}
-                >
-                  <FaDownload /> Tải lại tệp
-                </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    try { localStorage.setItem(`giaoban_ca_installed_${windowsCa.sha256}`, '1'); } catch {}
-                    setShowCaGuide(false);
-                    setWindowsCa(null);
-                  }}
-                  style={{
-                    backgroundColor: '#0284C7',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '8px',
-                    padding: '0.32rem 0.65rem',
-                    fontSize: '0.75rem',
-                    fontWeight: '700',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Đã cài xong
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Floating CA Installer Button (top-left, Windows/Android/iOS, auto-hidden once CA is trusted) */}
+      <CaInstallButton />
 
       {/* Floating Fullscreen F11 Quick Toggle */}
       <button
+        className="auth-fullscreen-btn"
         onClick={toggleFullscreen}
         title={isFullscreen ? 'Thoát toàn màn hình (Esc / F11)' : 'Bật toàn màn hình (F11)'}
         style={{
@@ -734,7 +575,7 @@ const LoginPage = () => {
       <MedicalAuthBackground />
 
       {/* Main Two-Column Content Grid */}
-      <main className="login-main-grid" style={{
+      <main className="login-main-grid auth-main-grid" style={{
         flex: 1,
         maxWidth: '1240px',
         margin: '0 auto',
@@ -752,10 +593,10 @@ const LoginPage = () => {
       }}>
 
         {/* ================= LEFT COLUMN: BRAND HERO & FROSTED GLASS FEATURE PILLS ================= */}
-        <section className="login-brand-col" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '510px' }}>
+        <section className="login-brand-col auth-brand-col" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '510px' }}>
           
           {/* Logo with Orbit Rings & Replay Intro Trigger */}
-          <div style={{ position: 'relative', width: '82px', height: '82px', marginBottom: '0.1rem' }}>
+          <div className="auth-logo-wrap" style={{ position: 'relative', width: '82px', height: '82px', marginBottom: '0.1rem' }}>
             <div style={{
               position: 'absolute',
               inset: '-7px',
@@ -844,6 +685,7 @@ const LoginPage = () => {
             </h1>
 
             <h2 
+              className="auth-hospital-sub"
               style={{
                 fontSize: '2.2rem',
                 fontWeight: '900',
@@ -863,6 +705,7 @@ const LoginPage = () => {
             </h2>
 
             <div 
+              className="auth-system-subtitle"
               style={{
                 fontSize: '0.98rem',
                 fontWeight: '800',
@@ -1329,10 +1172,12 @@ const LoginPage = () => {
                   </div>
 
                   {/* Options Row: Remember Me & Forgot Password */}
-                  <div style={{
+                  <div className="login-options-row" style={{
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.45rem 0.75rem',
                     fontSize: '0.78rem',
                     marginTop: '0.05rem'
                   }}>
@@ -1383,6 +1228,7 @@ const LoginPage = () => {
 
                   {/* Submit Button */}
                   <button
+                    className="auth-submit-btn"
                     type="submit"
                     disabled={isSubmitting}
                     style={{
@@ -1468,7 +1314,7 @@ const LoginPage = () => {
             </div>
 
             {/* 4 Prominent High-Contrast System Badges Grid */}
-            <div style={{
+            <div className="login-system-badges" style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(4, 1fr)',
               gap: '0.45rem'
@@ -1701,7 +1547,7 @@ const LoginPage = () => {
       </main>
 
       {/* Sleek Light Medical Footer */}
-      <footer style={{
+      <footer className="auth-footer auth-footer-with-ai" style={{
         padding: '0.45rem 1.5rem',
         textAlign: 'center',
         fontSize: '0.78rem',

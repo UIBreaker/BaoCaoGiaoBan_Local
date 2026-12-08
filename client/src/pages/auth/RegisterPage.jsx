@@ -24,6 +24,7 @@ import {
 } from 'react-icons/fa';
 import authService from '../../services/authService';
 import MedicalAuthBackground from '../../components/common/MedicalAuthBackground';
+import CaInstallButton from '../../components/auth/CaInstallButton';
 
 const DEPARTMENTS = [
   { code: 'personal', name: '👤 Tài khoản cá nhân (Không thuộc khoa cố định - Chỉ dùng Form phân quyền)' },
@@ -129,7 +130,7 @@ const RegisterPage = () => {
   const isPasswordMatch = password && confirmPassword && password === confirmPassword;
 
   return (
-    <div className="hide-scrollbar" style={{
+    <div className="full-dvh-screen hide-scrollbar auth-page-shell" style={{
       height: '100vh',
       maxHeight: '100vh',
       width: '100vw',
@@ -142,8 +143,12 @@ const RegisterPage = () => {
       boxSizing: 'border-box'
     }}>
 
+      {/* Floating CA Installer Button (top-left, Windows/Android/iOS, auto-hidden once CA is trusted) */}
+      <CaInstallButton />
+
       {/* Floating Fullscreen F11 Quick Toggle */}
       <button
+        className="auth-fullscreen-btn"
         onClick={toggleFullscreen}
         title={isFullscreen ? 'Thoát toàn màn hình (Esc / F11)' : 'Bật toàn màn hình (F11)'}
         style={{
@@ -226,7 +231,7 @@ const RegisterPage = () => {
       <MedicalAuthBackground />
 
       {/* Main Container Grid */}
-      <main style={{
+      <main className="login-main-grid auth-main-grid" style={{
         flex: 1,
         maxWidth: '1240px',
         margin: '0 auto',
@@ -244,10 +249,10 @@ const RegisterPage = () => {
       }}>
 
         {/* ================= LEFT COLUMN: BRAND & REGISTRATION INFO ================= */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '510px' }}>
+        <section className="login-brand-col auth-brand-col" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '510px' }}>
           
           {/* Logo with Rotating Laser Rings */}
-          <div style={{ position: 'relative', width: '82px', height: '82px', marginBottom: '0.1rem' }}>
+          <div className="auth-logo-wrap" style={{ position: 'relative', width: '82px', height: '82px', marginBottom: '0.1rem' }}>
             <div style={{
               position: 'absolute',
               inset: '-7px',
@@ -288,7 +293,7 @@ const RegisterPage = () => {
 
           {/* Headings */}
           <div>
-            <div style={{
+            <div className="login-agency-badge" style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.45rem',
@@ -307,7 +312,7 @@ const RegisterPage = () => {
               <FaHospital style={{ color: '#0284C7' }} /> SỞ Y TẾ THÀNH PHỐ ĐỒNG NAI
             </div>
 
-            <h1 style={{
+            <h1 className="login-hospital-title" style={{
               fontSize: '2.05rem',
               fontWeight: '900',
               color: '#0F2C59',
@@ -319,7 +324,7 @@ const RegisterPage = () => {
               ĐĂNG KÝ TÀI KHOẢN
             </h1>
 
-            <h2 style={{
+            <h2 className="auth-hospital-sub" style={{
               fontSize: '2.15rem',
               fontWeight: '900',
               textTransform: 'uppercase',
@@ -336,7 +341,7 @@ const RegisterPage = () => {
               CỔNG Y TẾ BÌNH LONG
             </h2>
 
-            <p style={{
+            <p className="login-desc-text" style={{
               fontSize: '0.84rem',
               color: '#475569',
               lineHeight: '1.45',
@@ -348,7 +353,7 @@ const RegisterPage = () => {
           </div>
 
           {/* Feature Badges */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.15rem' }}>
+          <div className="login-feature-pills" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.15rem' }}>
             <div className="reg-feature-hover" style={{
               display: 'flex',
               alignItems: 'center',
@@ -418,8 +423,8 @@ const RegisterPage = () => {
         </section>
 
         {/* ================= RIGHT COLUMN: PRISTINE WHITE GLASS REGISTRATION CARD (HÌNH 1) ================= */}
-        <section style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
-          <div style={{
+        <section className="login-card-container" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
+          <div className="login-card-inner" style={{
             width: '100%',
             maxWidth: '500px',
             backgroundColor: 'rgba(255, 255, 255, 0.93)',
@@ -433,7 +438,7 @@ const RegisterPage = () => {
           }}>
 
             {/* Top Shield Icon Badge */}
-            <div style={{
+            <div className="login-shield-badge" style={{
               width: '48px',
               height: '48px',
               borderRadius: '50%',
@@ -449,7 +454,7 @@ const RegisterPage = () => {
             </div>
 
             {/* Heading */}
-            <h3 style={{
+            <h3 className="login-card-title" style={{
               fontSize: '1.38rem',
               fontWeight: '900',
               color: '#0F2C59',
@@ -461,7 +466,7 @@ const RegisterPage = () => {
               TẠO TÀI KHOẢN MỚI
             </h3>
 
-            <p style={{
+            <p className="login-card-subtitle" style={{
               fontSize: '0.8rem',
               color: '#64748B',
               margin: '0 0 0.85rem 0',
@@ -684,7 +689,7 @@ const RegisterPage = () => {
                 </div>
 
                 {/* Field 4: Password */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                <div className="reg-password-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
                   <div>
                     <label style={{
                       fontSize: '0.78rem',
@@ -817,6 +822,7 @@ const RegisterPage = () => {
 
                 {/* Submit Button */}
                 <button
+                  className="auth-submit-btn"
                   type="submit"
                   disabled={loading}
                   style={{
@@ -877,7 +883,7 @@ const RegisterPage = () => {
       </main>
 
       {/* Sleek Light Medical Footer */}
-      <footer style={{
+      <footer className="auth-footer" style={{
         padding: '0.45rem 1.5rem',
         textAlign: 'center',
         fontSize: '0.78rem',

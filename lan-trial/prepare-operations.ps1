@@ -78,10 +78,17 @@ function Get-OperationsZip([string] $project, [string] $package, [string] $url, 
     $id = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $folder "$package-unpack-$id"
     New-Item -ItemType Directory -Path $stage | Out-Null
-    Write-Host '  Đang giải nén thành phần cài đặt...' -ForegroundColor Gray
-    & tar.exe -xf $zip -C $stage --strip-components 1
+    $extractLog = Join-Path $folder 'setup-extract.log'
+    if (Get-Command Invoke-GiaoBanProcess -ErrorAction SilentlyContinue) {
+        $extract = Invoke-GiaoBanProcess 'tar.exe' @('-xf', $zip, '-C', $stage, '--strip-components', '1') $folder $extractLog "Giải nén gói $package"
+        $extractCode = $extract.ExitCode
+    } else {
+        Write-Host '  Đang giải nén thành phần cài đặt...' -ForegroundColor Gray
+        & tar.exe -xf $zip -C $stage --strip-components 1
+        $extractCode = $LASTEXITCODE
+    }
     $executable = Join-Path $stage $entryPoint
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $executable -PathType Leaf)) {
+    if ($extractCode -ne 0 -or !(Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw "Không giải nén được $package. Tệp ZIP đã được giữ để thử lại."
     }
     # Keep the verified package usable even when Windows blocks directory renames.
@@ -289,8 +296,9 @@ function Initialize-OperationsRuntime([string] $project, [string] $runtime, [str
     }
     Install-OperationsPackages $stage $node -Client
     if (!$CodeOnly) {
-        & $node (Join-Path $stage 'lan-trial/operations/run.cjs') init $mysql
-        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the external MySQL data directory.' }
+        $initLog = Join-Path (Get-OperationsDataDirectory $runtime) 'logs\setup-init.log'
+        $init = Invoke-GiaoBanProcess $node @((Join-Path $stage 'lan-trial/operations/run.cjs'), 'init', $mysql) $stage $initLog 'Khởi tạo MySQL 8.4 và tài khoản mặc định'
+        if ($init.ExitCode -ne 0) { throw "Không khởi tạo được MySQL cục bộ. Xem nhật ký $initLog." }
     }
     [IO.Directory]::Move($stage, $runtime)
 }
@@ -387,7 +395,13 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
     Copy-OperationsLegacyData $runtime
     $installed = Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'initialized') -PathType Leaf
     if (!$installed -and (Test-Path -LiteralPath $runtime)) {
-        throw "Thư mục $runtime chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao đang chép rồi chạy lại Setup."
+        if (Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf) {
+            throw "Thư mục $runtime còn dữ liệu cũ chưa chuyển sang $env:GIAOBAN_DATA_DIR. Hãy tắt dịch vụ rồi chạy lại [1]."
+        }
+        # Cleanly archive a stale build\restore-ops copied from another machine so Setup can initialize fresh.
+        $stale = $runtime + '.copied-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        Write-Host "  Phát hiện thư mục build cũ từ máy khác; chuyển sang $stale và cài mới..." -ForegroundColor Yellow
+        [IO.Directory]::Move($runtime, $stale)
     }
     if (!$installed -and ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object Port -in 3019, 33319)) { throw 'Cổng 3019 hoặc 33319 đang được dùng. Hãy dừng đúng bản Giao ban trước khi cài kho mới.' }
@@ -428,14 +442,20 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
             Install-OperationsPackages $runtime $node -Client:$source.Changed
             $changed = $true
         } elseif ($source.Changed) {
-            $npm = Join-Path (Split-Path $node -Parent) 'node_modules\npm\bin\npm-cli.js'
+            $bin = Split-Path $node -Parent
+            $npm = Join-Path $bin 'node_modules\npm\bin\npm-cli.js'
             $log = Join-Path (Get-OperationsDataDirectory $runtime) 'logs\setup-tools.log'
+            $previousPath = $env:Path
             $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
             try {
+                $env:Path = "$bin;$previousPath"
                 $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
                 $build = Invoke-GiaoBanProcess $node @($npm, '--prefix', 'client', 'run', 'build', '--silent', '--', '--logLevel', 'warn') $runtime $log 'Cập nhật giao diện Giao ban'
                 if ($build.ExitCode -ne 0) { throw "Chưa dựng được giao diện mới. Xem nhật ký $log rồi chạy lại [1]." }
-            } finally { $env:VITE_RESTORE_ARCHIVE_IMPORT = $previousImport }
+            } finally {
+                $env:Path = $previousPath
+                $env:VITE_RESTORE_ARCHIVE_IMPORT = $previousImport
+            }
         } else {
             Write-Host '  Thư viện và giao diện đã có sẵn.'
         }

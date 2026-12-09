@@ -62,4 +62,14 @@ test('Windows PowerShell creates portable ZIP paths, restores allowed files and 
   run(`Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::Open(${quote(bad)},'Create'); try { [void]$zip.CreateEntry('../escaped.txt') } finally {$zip.Dispose()}`);
   assert.throws(() => run(`& ${quote(archive)} -Action extract -Source ${quote(bad)} -Target ${quote(path.join(directory, 'bad-output'))}`));
   assert(!fs.existsSync(path.join(directory, 'escaped.txt')));
+
+  // Legacy Format 1 backup (backup.json + config.json + mysql-data/* with >32 entries) extracts cleanly and still blocks traversal.
+  const legacySrc = path.join(directory, 'legacy-src'), legacyOut = path.join(directory, 'legacy-out'), legacyZip = path.join(directory, 'legacy.zip');
+  fs.mkdirSync(path.join(legacySrc, 'mysql-data/#innodb_redo'), { recursive: true });
+  fs.writeFileSync(path.join(legacySrc, 'backup.json'), '{"format":1,"mysql":"8.4.13","database":"hospital_report_restore_ops"}');
+  fs.writeFileSync(path.join(legacySrc, 'config.json'), '{}');
+  for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(legacySrc, `mysql-data/#innodb_redo/#ib_redo${i}`), 'x');
+  run(`& ${quote(archive)} -Action create -Source ${quote(legacySrc)} -Target ${quote(legacyZip)}`);
+  run(`& ${quote(archive)} -Action extract -Source ${quote(legacyZip)} -Target ${quote(legacyOut)}`);
+  assert.equal(fs.readFileSync(path.join(legacyOut, 'mysql-data/#innodb_redo/#ib_redo39'), 'utf8'), 'x');
 });

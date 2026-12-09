@@ -2,6 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 if (!$Tray) {
+    if (![Console]::IsOutputRedirected) { try { & chcp.com 65001 > $null } catch {} }
     $utf8 = [Text.UTF8Encoding]::new($false)
     [Console]::InputEncoding = $utf8
     [Console]::OutputEncoding = $utf8
@@ -89,7 +90,7 @@ function Show-RestoreTray {
         $menu.Items.Add('Chứng chỉ cho thiết bị').Add_Click({
             $publicCa = Join-Path $env:GIAOBAN_DATA_DIR 'giao-ban-lan-ca.cer'
             if (Test-Path -LiteralPath $publicCa) {
-                $folder = Join-Path $restore ('chung-chi-thiet-bi-' + (Get-OperationsSha256 $publicCa).Substring(0, 12))
+                $folder = Join-Path $env:GIAOBAN_DATA_DIR ('chung-chi-thiet-bi-' + (Get-OperationsSha256 $publicCa).Substring(0, 12))
                 if (Test-Path -LiteralPath $folder) { Start-Process $folder }
             }
         })
@@ -151,7 +152,8 @@ function Show-RestoreTray {
             )
             if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }
             try {
-                $node = Find-OperationsNode $project
+                $node = Join-Path $env:GIAOBAN_DATA_DIR 'tools\node\node.exe'
+                if (!(Test-Path -LiteralPath $node)) { $node = Find-OperationsNode $project }
                 if (!$node) { throw 'Thiếu Node.js. Hãy mở Khởi động và chọn [1] Setup dự án.' }
                 $shutdown.Process = Start-Process -FilePath $node -ArgumentList @($runner, 'stop') `
                     -WorkingDirectory $restore -WindowStyle Hidden -PassThru
@@ -198,44 +200,113 @@ function Start-RestoreTray {
     )
 }
 
+function Ensure-LocalMachineCaTrust([string] $publicCa) {
+    if (!(Test-Path -LiteralPath $publicCa -PathType Leaf)) { return $false }
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
+    try {
+        $thumb = $certificate.Thumbprint
+        if ((Test-Path -LiteralPath "Cert:\CurrentUser\Root\$thumb") -or (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$thumb")) {
+            return [pscustomobject]@{ Trusted = $true; NewlyInstalled = $false }
+        }
+        Write-Host '  Đang cài chứng chỉ CA nội bộ vào Windows cho máy chủ này (chọn Yes nếu được hỏi)...' -ForegroundColor Yellow
+        try {
+            Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+        } catch {}
+        $trusted = [bool]((Test-Path -LiteralPath "Cert:\CurrentUser\Root\$thumb") -or (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$thumb"))
+        return [pscustomobject]@{ Trusted = $trusted; NewlyInstalled = $trusted }
+    } finally {
+        $certificate.Dispose()
+    }
+}
+
 function Open-RestoredReport {
-    Write-GiaoBanStep 1 4 'Kiểm tra dữ liệu ngoài thư mục ứng dụng' -Compact
-    if (!(Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'initialized'))) { throw 'Choose [1] Setup first.' }
+    Write-GiaoBanStep 1 4 'Kiểm tra hệ thống và chọn mạng nội bộ' -Compact
+    if (!(Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'initialized'))) { throw 'Máy này chưa Setup Giao ban. Hãy chọn [1] Setup dự án trước.' }
     $node = Join-Path $env:GIAOBAN_DATA_DIR 'tools\node\node.exe'
     if (!(Test-Path -LiteralPath $node)) { $node = Find-OperationsNode $project }
-    if (!$node) { throw 'Node.js is missing. Run Setup.' }
+    if (!$node) { throw 'Thiếu Node.js. Hãy chọn [1] Setup dự án.' }
     [void](Read-OperationsConfig $restore $node)
+    $network = Select-RestoreLanAddress
+    $ip = $network.Address
     Set-Location -LiteralPath $restore
     $uiLog = Join-Path $env:GIAOBAN_DATA_DIR 'logs\launcher-ui.log'
-    if (!([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -eq 33320)) {
-        $network = Select-RestoreLanAddress
-        $ip = $network.Address
+    $publicCa = Join-Path $env:GIAOBAN_DATA_DIR 'giao-ban-lan-ca.cer'
+    $caPfx = Join-Path $env:GIAOBAN_DATA_DIR 'office-tls\ca.pfx'
+
+    $watchdogRunning = [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -eq 33320)
+    if ($watchdogRunning) {
+        $currentHostIp = Get-RestoreWebAddress
+        if ($currentHostIp -ne $ip -or !(Test-WebListener $ip) -or !(Test-NamedWebListener $ip)) {
+            Write-Host "  Phát hiện đổi mạng/IP ($currentHostIp -> $ip). Đang khởi động lại dịch vụ trên mạng mới..." -ForegroundColor Yellow
+            & $node $runner stop | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Không dừng được dịch vụ cũ để chuyển sang mạng mới.' }
+            $watchdogRunning = $false
+        }
+    }
+
+    $caTrust = [pscustomobject]@{ Trusted = $false; NewlyInstalled = $false }
+    if (!$watchdogRunning) {
+        foreach ($file in 'Setup-OfficeHttps.ps1','archive.ps1','backup.cjs','certificates.cjs','mdns.cjs','run.cjs','watchdog.cjs') {
+            $src = Join-Path $PSScriptRoot "operations\$file"
+            $dst = Join-Path $restore "lan-trial\operations\$file"
+            if ((Test-Path -LiteralPath $src -PathType Leaf) -and (Test-Path -LiteralPath (Split-Path $dst -Parent) -PathType Container)) {
+                Copy-Item -LiteralPath $src -Destination $dst -Force
+            }
+        }
         if (!(Test-RestoreFirewall $network $node)) {
+            Write-Host '  Windows cần xác nhận mở cổng nội bộ (443, 3019, 3020, mDNS 5353). Chọn Yes khi được hỏi.' -ForegroundColor Yellow
             $firewall = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
                 '-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $networkScript),'-EnableFirewallFor',$network.Id.ToString(),'-NodePath',('"{0}"' -f $node))
-            if ($firewall.ExitCode -ne 0) { throw 'LAN firewall setup failed.' }
+            if ($firewall.ExitCode -ne 0) { throw 'Chưa mở được tường lửa nội bộ (UAC). Hãy chạy lại [2] và chọn Yes.' }
         }
-        Update-RestoreCertificate $restore $ip
-        [IO.File]::WriteAllText((Join-Path $env:GIAOBAN_DATA_DIR 'service.json'), (@{ ip=$ip; mac=$network.Mac } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+        $needRotate = (Test-Path -LiteralPath $publicCa) -and !(Test-Path -LiteralPath $caPfx) -and
+            (!(Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'office-tls\server.pfx')) -or (Get-RestoreWebAddress) -ne $ip)
+        $psExe = Join-Path $PSHOME 'powershell.exe'
+        $tlsArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $restore 'lan-trial\operations\Setup-OfficeHttps.ps1'),
+            '-LanIp', $ip, '-DataDirectory', $env:GIAOBAN_DATA_DIR, '-Renew')
+        if ($needRotate) {
+            Write-Host '  CA cũ không có khóa ký di động; đang tạo CA mới tương thích sao lưu & chuyển máy...' -ForegroundColor Yellow
+            $tlsArgs += '-RotateCa'
+        }
+        $tlsResult = Invoke-GiaoBanProcess $psExe $tlsArgs $restore $uiLog "Chuẩn bị chứng chỉ HTTPS cho $ip"
+        if ($tlsResult.ExitCode -ne 0) { throw "Chưa tạo được chứng chỉ HTTPS cho $ip. Xem nhật ký $uiLog." }
+        $caTrust = Ensure-LocalMachineCaTrust $publicCa
+        [IO.File]::WriteAllText((Join-Path $env:GIAOBAN_DATA_DIR 'service.json'), (@{ ip=$ip; mac=$network.Mac; interface=$network.Interface; kind=$network.Kind } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
         Limit-OperationsLog (Join-Path $env:GIAOBAN_DATA_DIR 'logs\bootstrap.log')
         Start-Process -FilePath $node -ArgumentList @($runner,'start',$ip,'giaoban-ttytbinhlong.local') -WorkingDirectory $restore `
             -WindowStyle Hidden -RedirectStandardOutput (Join-Path $env:GIAOBAN_DATA_DIR 'logs\bootstrap-out.log') -RedirectStandardError (Join-Path $env:GIAOBAN_DATA_DIR 'logs\bootstrap.log') | Out-Null
+    } else {
+        $caTrust = Ensure-LocalMachineCaTrust $publicCa
     }
-    Write-GiaoBanStep 2 4 'Đợi watchdog, MySQL và HTTPS' -Compact
+    Write-GiaoBanStep 2 4 'Đợi watchdog, MySQL và HTTPS sẵn sàng' -Compact
     $deadline = (Get-Date).AddSeconds(90)
-    while (!(Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'mdns-ready-ip.txt'))) {
-        if ((Get-Date) -ge $deadline) { throw 'HTTPS not ready. Inspect logs\watchdog.log and logs\error.log in the data directory.' }
-        Start-Sleep -Milliseconds 500
+    $started = Get-Date
+    while (!(Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'mdns-ready-ip.txt')) -or !(Test-WebListener $ip) -or !(Test-NamedWebListener $ip)) {
+        if ((Get-Date) -ge $deadline) { throw "HTTPS chưa sẵn sàng trên $ip. Xem nhật ký logs\watchdog.log và logs\error.log trong $env:GIAOBAN_DATA_DIR." }
+        Write-GiaoBanActivity 'Khởi động MySQL, HTTPS và mDNS (.local)' $started
+        Start-Sleep -Milliseconds 120
     }
+    Write-GiaoBanDone 'MySQL, HTTPS và tên miền .local đã sẵn sàng' ((Get-Date) - $started)
     Write-GiaoBanStep 3 4 'Kiểm tra HTTPS và MySQL' -Compact
     $url = 'https://giaoban-ttytbinhlong.local/'
     $result = Invoke-GiaoBanProcess $node @('-e',$probe,($url + 'api/health')) $restore $uiLog 'Healthcheck App + MySQL'
-    if ($result.ExitCode -ne 0) { throw 'Healthcheck failed; inspect watchdog status.' }
-    [void](Export-OperationsDeviceTrust $restore)
+    if ($result.ExitCode -ne 0) { throw "Kiểm tra kết nối $url thất bại. Xem nhật ký trong $env:GIAOBAN_DATA_DIR\logs." }
+    Write-GiaoBanStep 4 4 'Xuất bộ chứng chỉ và mở trình duyệt' -Compact
+    $deviceTrust = Export-OperationsDeviceTrust $restore
     Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG' -Compact
-    Write-Host $url
+    Write-RestoreNetworkSummary $network $env:GIAOBAN_DATA_DIR $url $deviceTrust $caTrust.Trusted
+    if ($caTrust.NewlyInstalled) {
+        Write-Host ''
+        Write-Host '  Lưu ý: Chứng chỉ CA vừa được cài mới cho máy này. Nếu Chrome/Edge đang mở sẵn' -ForegroundColor Yellow
+        Write-Host '  và vẫn báo "Không bảo mật", hãy đóng TOÀN BỘ cửa sổ trình duyệt rồi mở lại.' -ForegroundColor Yellow
+    } elseif (!$caTrust.Trusted) {
+        Write-Host ''
+        Write-Host "  Cảnh báo: Chưa cài được CA vào Windows. Chạy $deviceTrust\Cai chung chi Giao ban.cmd" -ForegroundColor Yellow
+    }
     Start-RestoreTray
     Start-Process $url
+    Write-Host ''
+    Write-Host '  Dịch vụ chạy nền sau khi đóng cửa sổ này. Nhấp phải logo Giao ban cạnh đồng hồ để tắt.' -ForegroundColor Gray
 }
 
 if ($Menu) {

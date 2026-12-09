@@ -1,5 +1,36 @@
 ﻿param([guid] $EnableFirewallFor = [guid]::Empty, [string] $NodePath, [guid] $RegisterNameFor = [guid]::Empty)
 
+function Get-RestoreWifiInfo([string] $adapterName) {
+    try {
+        $lines = & netsh.exe wlan show interfaces 2>$null
+        if ($LASTEXITCODE -ne 0 -or !$lines) { return $null }
+        $current = $null
+        $blocks = @()
+        foreach ($line in $lines) {
+            if ($line -match '^\s*Name\s*:\s*(.+)$') {
+                if ($current) { $blocks += $current }
+                $current = @{ Name = $Matches[1].Trim(); Ssid = $null; Signal = $null; Radio = $null; State = $null }
+            } elseif ($current) {
+                if ($line -match '^\s*SSID\s*:\s*(.+)$' -and $line -notmatch '^\s*BSSID') { $current.Ssid = $Matches[1].Trim() }
+                elseif ($line -match '^\s*Signal\s*:\s*(.+)$') { $current.Signal = $Matches[1].Trim() }
+                elseif ($line -match '^\s*Radio type\s*:\s*(.+)$') { $current.Radio = $Matches[1].Trim() }
+                elseif ($line -match '^\s*State\s*:\s*(.+)$') { $current.State = $Matches[1].Trim() }
+            }
+        }
+        if ($current) { $blocks += $current }
+        $match = $blocks | Where-Object { $_.Name -ieq $adapterName } | Select-Object -First 1
+        if (!$match -and $blocks.Count -eq 1) { $match = $blocks[0] }
+        if ($match) { return [pscustomobject]$match }
+    } catch {}
+    return $null
+}
+
+function ConvertTo-Ipv4SubnetMask([int] $prefixLength) {
+    if ($prefixLength -lt 0 -or $prefixLength -gt 32) { return $null }
+    $mask = if ($prefixLength -eq 0) { [uint32]0 } else { ([uint32]::MaxValue -shl (32 - $prefixLength)) -band [uint32]::MaxValue }
+    return '{0}.{1}.{2}.{3}' -f (($mask -shr 24) -band 255), (($mask -shr 16) -band 255), (($mask -shr 8) -band 255), ($mask -band 255)
+}
+
 function Get-RestoreLanAddresses {
     foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
         $kind = if ($adapter.InterfaceType -eq 71) { 'Wi-Fi' } else { 'Ethernet' }
@@ -8,12 +39,15 @@ function Get-RestoreLanAddresses {
             if (!$address.SkipAsSource -and $address.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
                 [pscustomobject]@{
                     Interface = $adapter.Name
+                    Description = $adapter.InterfaceDescription
+                    LinkSpeed = $adapter.LinkSpeed
                     Kind = $kind
                     NetworkName = $profile.Name
                     Id = [guid] $adapter.InterfaceGuid
                     Index = $adapter.ifIndex
                     Mac = $adapter.MacAddress
                     Address = $address.IPAddress
+                    PrefixLength = $address.PrefixLength
                 }
             }
         }
@@ -25,17 +59,103 @@ function Select-RestoreLanAddress {
     if (!$addresses.Count) { throw 'Chưa tìm thấy IPv4 nội bộ trên Wi-Fi hoặc Ethernet. Hãy kết nối mạng rồi chạy lại.' }
     if ($addresses.Count -eq 1) { return $addresses[0] }
 
-    Write-Host 'Máy đang kết nối nhiều mạng. Chọn mạng mà các khoa sẽ dùng.'
+    Write-Host '  Máy đang kết nối nhiều mạng. Chọn mạng mà các khoa sẽ dùng:' -ForegroundColor Yellow
     for ($index = 0; $index -lt $addresses.Count; $index++) {
         $network = $addresses[$index]
-        Write-Host ('  [{0}] {1} | {2} | {3} | {4}' -f ($index + 1), $network.Kind, $network.NetworkName, $network.Interface, $network.Address)
+        $wifi = if ($network.Kind -eq 'Wi-Fi') { Get-RestoreWifiInfo $network.Interface } else { $null }
+        $displayName = if ($wifi -and $wifi.Ssid) { $wifi.Ssid } elseif ($network.NetworkName) { $network.NetworkName } else { '(Không có tên profile)' }
+        Write-Host ('  [{0}] {1} | Tên mạng: {2} | Card: {3} | IP: {4}' -f ($index + 1), $network.Kind, $displayName, $network.Interface, $network.Address)
     }
     $number = 0
     do {
-        $answer = Read-Host 'Nhập số tương ứng'
+        $answer = Read-Host '  Nhập số tương ứng'
         if (!$answer) { throw 'Chưa chọn mạng LAN.' }
     } until ([int]::TryParse($answer, [ref] $number) -and $number -ge 1 -and $number -le $addresses.Count)
     return $addresses[$number - 1]
+}
+
+function Write-RestoreNetworkSummary($network, [string] $dataDir, [string] $url, [string] $deviceTrust = '', [bool] $caTrusted = $false) {
+    $wifi = if ($network.Kind -eq 'Wi-Fi') { Get-RestoreWifiInfo $network.Interface } else { $null }
+    $cim = $null
+    try {
+        $cim = Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration `
+            -Filter ('InterfaceIndex = {0} AND IPEnabled = TRUE' -f [int] $network.Index) -OperationTimeoutSec 3 -ErrorAction Stop |
+            Select-Object -First 1
+    } catch {}
+    $gateway = $null
+    $dnsServers = @()
+    try {
+        $ipCfg = Get-NetIPConfiguration -InterfaceIndex $network.Index -ErrorAction Stop
+        if ($ipCfg.IPv4DefaultGateway) { $gateway = ($ipCfg.IPv4DefaultGateway | Select-Object -First 1).NextHop }
+        if ($ipCfg.DNSServer) {
+            $dnsServers = @($ipCfg.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses } | Where-Object { $_ } | Select-Object -Unique)
+        }
+    } catch {}
+    if (!$gateway -and $cim -and $cim.DefaultIPGateway) {
+        $gateway = $cim.DefaultIPGateway | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+    }
+    if (!$dnsServers.Count -and $cim -and $cim.DNSServerSearchOrder) {
+        $dnsServers = @($cim.DNSServerSearchOrder | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -Unique)
+    }
+
+    $kindLabel = if ($network.Kind -eq 'Wi-Fi') { 'Wi-Fi (Không dây)' } else { 'Ethernet (Mạng dây)' }
+    $netName = if ($wifi -and $wifi.Ssid) { $wifi.Ssid } elseif ($network.NetworkName) { $network.NetworkName } else { 'Không xác định' }
+    if ($wifi -and $wifi.Signal) {
+        $extra = @($wifi.Signal)
+        if ($wifi.Radio) { $extra += $wifi.Radio }
+        $netName = "$netName ($($extra -join ' · '))"
+    }
+    $subnetMask = if ($network.PrefixLength) { ConvertTo-Ipv4SubnetMask ([int]$network.PrefixLength) } elseif ($cim -and $cim.IPSubnet) { $cim.IPSubnet | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1 } else { $null }
+    $ipDisplay = if ($network.PrefixLength -and $subnetMask) { "$($network.Address) /$($network.PrefixLength) ($subnetMask)" } elseif ($subnetMask) { "$($network.Address) ($subnetMask)" } else { $network.Address }
+    $cardDisplay = if ($network.Description) { "$($network.Interface) — $($network.Description)" } else { $network.Interface }
+    $mac = if ($network.Mac) { $network.Mac } elseif ($cim -and $cim.MACAddress) { $cim.MACAddress } else { 'Không đọc được' }
+    $dhcpDisplay = if ($cim) {
+        if ($cim.DHCPEnabled) {
+            if ($cim.DHCPServer -and $cim.DHCPServer -ne '255.255.255.255') { "Bật (Máy cấp: $($cim.DHCPServer))" } else { 'Bật (Tự động)' }
+        } else { 'Tắt (IP tĩnh)' }
+    } else { 'Không đọc được' }
+    $dnsDisplay = if ($dnsServers.Count) { $dnsServers -join ', ' } else { 'Không có' }
+
+    $boxWidth = 68
+    function Write-InfoRow([string] $k, [string] $v, [ConsoleColor] $valColor = 'White') {
+        Write-Host '  │  ' -ForegroundColor DarkCyan -NoNewline
+        Write-Host ($k.PadRight(18)) -ForegroundColor Gray -NoNewline
+        Write-Host ': ' -ForegroundColor DarkGray -NoNewline
+        $maxVal = $boxWidth - 22
+        $shown = if ($v.Length -gt $maxVal) { $v.Substring(0, $maxVal - 1) + '…' } else { $v }
+        Write-Host ($shown.PadRight($maxVal)) -ForegroundColor $valColor -NoNewline
+        Write-Host '│' -ForegroundColor DarkCyan
+    }
+
+    Write-Host ('  ╭─ THÔNG TIN MẠNG ĐANG PHỤC VỤ ' + ('─' * ($boxWidth - 30)) + '╮') -ForegroundColor DarkCyan
+    Write-InfoRow 'Loại kết nối' $kindLabel 'Cyan'
+    Write-InfoRow 'Tên mạng' $netName 'White'
+    Write-InfoRow 'Card mạng' $cardDisplay 'Gray'
+    if ($network.LinkSpeed) { Write-InfoRow 'Tốc độ liên kết' $network.LinkSpeed 'Gray' }
+    Write-InfoRow 'Địa chỉ IPv4' $ipDisplay 'Green'
+    Write-InfoRow 'Địa chỉ MAC' $mac 'Gray'
+    Write-InfoRow 'Gateway / Router' $(if ($gateway) { $gateway } else { 'Không có' }) 'Gray'
+    Write-InfoRow 'Chế độ DHCP' $dhcpDisplay 'Gray'
+    Write-InfoRow 'Máy chủ DNS' $dnsDisplay 'Gray'
+    Write-Host ('  ╰' + ('─' * $boxWidth) + '╯') -ForegroundColor DarkCyan
+    Write-Host ''
+    Write-Host ('  ╭─ ĐỊA CHỈ TRUY CẬP & CHỨNG CHỈ CA ' + ('─' * ($boxWidth - 34)) + '╮') -ForegroundColor DarkCyan
+    Write-InfoRow 'Trang chính' $url 'Green'
+    Write-InfoRow 'Link IP dự phòng' "https://$($network.Address):3019/" 'White'
+    Write-InfoRow 'Tải chứng chỉ CA' "http://$($network.Address):3020/" 'Yellow'
+
+    $publicCa = Join-Path $dataDir 'giao-ban-lan-ca.cer'
+    if (Test-Path -LiteralPath $publicCa -PathType Leaf) {
+        $sha = Get-OperationsSha256 $publicCa
+        $trustText = if ($caTrusted) { '✓ Đã tin cậy trên máy chủ này' } else { 'Chưa cài vào Windows' }
+        Write-InfoRow 'Trạng thái CA' $trustText $(if ($caTrusted) { 'Green' } else { 'Yellow' })
+        Write-InfoRow 'SHA-256 (1/2)' $sha.Substring(0, 32) 'DarkGray'
+        Write-InfoRow 'SHA-256 (2/2)' $sha.Substring(32) 'DarkGray'
+    }
+    Write-Host ('  ╰' + ('─' * $boxWidth) + '╯') -ForegroundColor DarkCyan
+    if ($deviceTrust) {
+        Write-Host ("  Bộ chứng chỉ IT  : $deviceTrust") -ForegroundColor DarkGray
+    }
 }
 
 function Test-RestoreNamedDns($network) {
@@ -164,8 +284,8 @@ function Write-RestoreDhcpGuide($network) {
     Write-Host '  4. Khi có thể khởi động lại máy, chạy [2] và kiểm tra địa chỉ Giao ban vẫn giữ nguyên.' -ForegroundColor Gray
 }
 
-function Update-RestoreCertificate([string] $restore, [string] $ip) {
-    & (Join-Path $restore 'lan-trial\operations\Setup-OfficeHttps.ps1') -LanIp $ip -DataDirectory (Get-OperationsDataDirectory $restore) -Renew
+function Update-RestoreCertificate([string] $restore, [string] $ip, [switch] $RotateCa) {
+    & (Join-Path $restore 'lan-trial\operations\Setup-OfficeHttps.ps1') -LanIp $ip -DataDirectory (Get-OperationsDataDirectory $restore) -Renew -RotateCa:$RotateCa
 }
 
 function Get-RestoreFirewallName([guid] $adapter) { 'GiaoBan-Restore-LAN-3019-' + $adapter.ToString('N') }

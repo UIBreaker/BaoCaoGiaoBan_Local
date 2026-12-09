@@ -17,14 +17,16 @@ async function passwordFromInput() {
   }
   const bytes = Buffer.concat(parts);
   for (const part of parts) part.fill(0);
+  let start = 0;
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) start = 3;
   let length = bytes.length;
   if (bytes[length - 1] === 10) length--;
   if (bytes[length - 1] === 13) length--;
-  if (length < 12) {
+  if (length - start < 12) {
     bytes.fill(0);
     throw new Error();
   }
-  return bytes.subarray(0, length);
+  return bytes.subarray(start, length);
 }
 
 function cipherFor(action, header, password) {

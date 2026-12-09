@@ -37,17 +37,35 @@ if ($Action -eq 'create') {
     exit 0
 }
 $root = [IO.Path]::GetFullPath($Target).TrimEnd('\')
-$allowed = '^(manifest\.json|database\.sql|config\.json|service\.json|giao-ban-lan-ca\.cer|giao-ban-lan\.mobileconfig|office-tls/(server\.pfx|ca\.pfx|passphrase\.txt|hostname\.txt))$'
+$allowedV2 = '^(manifest\.json|database\.sql|config\.json|service\.json|giao-ban-lan-ca\.cer|giao-ban-lan\.mobileconfig|office-tls/(server\.pfx|ca\.pfx|passphrase\.txt|hostname\.txt))$'
+$allowedV1 = '^(backup\.json|config\.json|mysql-data/[A-Za-z0-9_./#@+=-]+)$'
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $archive = [IO.Compression.ZipFile]::OpenRead($Source)
 try {
     [long] $bytes = 0
-    if ($archive.Entries.Count -gt 32) { throw 'Too many archive entries.' }
-    foreach ($entry in $archive.Entries) {
-        if ($entry.FullName.EndsWith('/')) { if ($entry.FullName -cne 'office-tls/') { throw 'Unexpected archive directory.' }; continue }
-        if ($entry.FullName -cnotmatch $allowed -or !$names.Add($entry.FullName) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { throw 'Invalid or duplicate archive path.' }
-        if ($entry.FullName -ne 'database.sql' -and $entry.Length -gt 16MB) { throw 'Oversized backup metadata.' }
-        $bytes += $entry.Length
+    $isLegacyV1 = ($null -ne $archive.GetEntry('backup.json')) -and ($null -eq $archive.GetEntry('manifest.json'))
+    if ($isLegacyV1) {
+        if ($archive.Entries.Count -gt 5000) { throw 'Too many archive entries.' }
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -match '(^|/)\.\.(/|$)' -or $entry.FullName.Contains('\') -or $entry.FullName.StartsWith('/')) { throw 'Invalid archive path.' }
+            if ($entry.FullName.EndsWith('/')) {
+                if ($entry.FullName -cnotmatch '^mysql-data/([A-Za-z0-9_./#@+=-]+/)*$') { throw 'Unexpected archive directory.' }
+                continue
+            }
+            if ($entry.FullName -cnotmatch $allowedV1 -or $entry.FullName -match '\.pid$' -or !$names.Add($entry.FullName) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
+                throw 'Invalid or duplicate archive path.'
+            }
+            if ($entry.FullName -in 'backup.json','config.json' -and $entry.Length -gt 1MB) { throw 'Oversized backup metadata.' }
+            $bytes += $entry.Length
+        }
+    } else {
+        if ($archive.Entries.Count -gt 32) { throw 'Too many archive entries.' }
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName.EndsWith('/')) { if ($entry.FullName -cne 'office-tls/') { throw 'Unexpected archive directory.' }; continue }
+            if ($entry.FullName -cnotmatch $allowedV2 -or !$names.Add($entry.FullName) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) { throw 'Invalid or duplicate archive path.' }
+            if ($entry.FullName -ne 'database.sql' -and $entry.Length -gt 16MB) { throw 'Oversized backup metadata.' }
+            $bytes += $entry.Length
+        }
     }
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
     if ($bytes -gt ($drive.AvailableFreeSpace - 128MB)) { throw 'Not enough disk space to restore.' }

@@ -8,16 +8,40 @@
 
 function Write-GiaoBanActivity([string] $label, [datetime] $started) {
     if ([Console]::IsOutputRedirected) { return }
-    $frames = @('◐','◓','◑','◒')
+    $frames = @('⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏')
     $elapsed = (Get-Date) - $started
-    $frame = $frames[([int]($elapsed.TotalMilliseconds / 180) % $frames.Count)]
-    $text = '  {0}  {1}  ·  {2:mm\:ss}' -f $frame, $label, $elapsed
-    $width = [math]::Max(1, [math]::Min(76, [Console]::WindowWidth - 2))
+    $tick = [int]($elapsed.TotalMilliseconds / 95)
+    $frame = $frames[$tick % $frames.Count]
+    # Smooth bouncing pulse bar (10 cells)
+    $barLen = 10
+    $cycle = ($barLen - 2) * 2
+    $pos = $tick % $cycle
+    if ($pos -ge ($barLen - 2)) { $pos = $cycle - $pos }
+    $pulse = ('·' * $pos) + '━━' + ('·' * ($barLen - 2 - $pos))
+    $clock = '{0:mm\:ss}' -f $elapsed
+    $text = "  $frame  [$pulse]  $label  ·  $clock"
+    $width = 76
+    try { $width = [math]::Max(1, [math]::Min(76, [Console]::WindowWidth - 2)) } catch {}
     if ($text.Length -gt $width) { $text = $text.Substring(0, $width) }
     try { [Console]::CursorVisible = $false } catch {}
     Write-Host ("`r" + $text.PadRight($width)) -NoNewline -ForegroundColor Cyan
     $script:giaoBanActivityVisible = $true
     $script:giaoBanActivityWidth = $width
+}
+
+function Write-GiaoBanDone([string] $label, [timespan] $elapsed, [bool] $Failed = $false) {
+    Clear-GiaoBanActivity
+    if ([Console]::IsOutputRedirected) { return }
+    $clock = '{0:mm\:ss}' -f $elapsed
+    if ($Failed) {
+        Write-Host '  ✗  ' -ForegroundColor Red -NoNewline
+        Write-Host $label -ForegroundColor White -NoNewline
+        Write-Host "  ($clock)" -ForegroundColor DarkRed
+    } else {
+        Write-Host '  ✓  ' -ForegroundColor Green -NoNewline
+        Write-Host $label -ForegroundColor Gray -NoNewline
+        Write-Host "  ($clock)" -ForegroundColor DarkGray
+    }
 }
 
 function ConvertTo-GiaoBanProcessArgument([string] $value) {
@@ -27,7 +51,7 @@ function ConvertTo-GiaoBanProcessArgument([string] $value) {
     return '"' + $escaped + '"'
 }
 
-function Invoke-GiaoBanProcess([string] $executable, [string[]] $arguments, [string] $directory, [string] $log, [string] $label) {
+function Invoke-GiaoBanProcess([string] $executable, [string[]] $arguments, [string] $directory, [string] $log, [string] $label, [string] $StandardInput = '') {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $executable
     $info.Arguments = (($arguments | ForEach-Object { ConvertTo-GiaoBanProcessArgument $_ }) -join ' ')
@@ -38,19 +62,37 @@ function Invoke-GiaoBanProcess([string] $executable, [string[]] $arguments, [str
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    if ($StandardInput.Length -gt 0) { $info.RedirectStandardInput = $true }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $info
     $started = Get-Date
     try {
         [void]$process.Start()
+        if ($StandardInput.Length -gt 0) {
+            $bytes = [Text.UTF8Encoding]::new($false).GetBytes($StandardInput + "`n")
+            try {
+                $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+                $process.StandardInput.BaseStream.Flush()
+            } finally {
+                [Array]::Clear($bytes, 0, $bytes.Length)
+                $process.StandardInput.Close()
+            }
+        }
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        while (!$process.WaitForExit(120)) { Write-GiaoBanActivity $label $started }
+        while (!$process.WaitForExit(90)) { Write-GiaoBanActivity $label $started }
         $output = $stdout.GetAwaiter().GetResult()
         $errorOutput = $stderr.GetAwaiter().GetResult()
-        $entry = ("`r`n[{0:yyyy-MM-dd HH:mm:ss}] {1}`r`n{2}{3}" -f (Get-Date), $label, $output, $errorOutput)
-        if (Get-Command Add-OperationsLog -ErrorAction SilentlyContinue) { Add-OperationsLog $log $entry }
-        else { [IO.File]::AppendAllText($log,$entry,[Text.UTF8Encoding]::new($false)) }
+        $elapsed = (Get-Date) - $started
+        if ($log) {
+            $entry = ("`r`n[{0:yyyy-MM-dd HH:mm:ss}] {1}`r`n{2}{3}" -f (Get-Date), $label, $output, $errorOutput)
+            if (Get-Command Add-OperationsLog -ErrorAction SilentlyContinue) { Add-OperationsLog $log $entry }
+            else {
+                [void][IO.Directory]::CreateDirectory((Split-Path $log -Parent))
+                [IO.File]::AppendAllText($log, $entry, [Text.UTF8Encoding]::new($false))
+            }
+        }
+        Write-GiaoBanDone $label $elapsed ($process.ExitCode -ne 0)
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; ErrorOutput = $errorOutput }
     } finally { Clear-GiaoBanActivity; $process.Dispose() }
 }
@@ -64,66 +106,108 @@ function Write-GiaoBanHeader([string] $subtitle) {
         $Host.PrivateData.ProgressBackgroundColor = 'Black'
     } catch {}
     $width = 68
+    $top = '  ╭' + ('─' * $width) + '╮'
+    $mid = '  ├' + ('─' * $width) + '┤'
+    $bot = '  ╰' + ('─' * $width) + '╯'
+    $title = '   ✦  GIAO BAN BÌNH LONG'.PadRight($width)
+    $org = '      TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG'.PadRight($width)
+    $sub = ("   $subtitle").PadRight($width)
     Write-Host ''
-    Write-Host ('  ╭' + ('─' * $width) + '╮') -ForegroundColor DarkCyan
-    Write-Host ('  │' + '   GIAO BAN BÌNH LONG'.PadRight($width) + '│') -ForegroundColor Cyan
-    Write-Host ('  │' + '   TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG'.PadRight($width) + '│') -ForegroundColor White
-    Write-Host ('  ╰' + ('─' * $width) + '╯') -ForegroundColor DarkCyan
-    Write-Host "  $subtitle" -ForegroundColor Gray
+    Write-Host $top -ForegroundColor DarkCyan
+    Write-Host '  │' -ForegroundColor DarkCyan -NoNewline
+    Write-Host $title -ForegroundColor Cyan -NoNewline
+    Write-Host '│' -ForegroundColor DarkCyan
+    Write-Host '  │' -ForegroundColor DarkCyan -NoNewline
+    Write-Host $org -ForegroundColor White -NoNewline
+    Write-Host '│' -ForegroundColor DarkCyan
+    Write-Host $mid -ForegroundColor DarkCyan
+    Write-Host '  │' -ForegroundColor DarkCyan -NoNewline
+    Write-Host $sub -ForegroundColor Gray -NoNewline
+    Write-Host '│' -ForegroundColor DarkCyan
+    Write-Host $bot -ForegroundColor DarkCyan
     Write-Host ''
 }
 
 function Write-GiaoBanStep([int] $step, [int] $total, [string] $label, [switch] $Compact) {
     Clear-GiaoBanActivity
     $script:giaoBanCurrentStep = "Bước $step/$total - $label"
-    $completed = [math]::Floor(20 * ($step - 1) / $total)
+    $barWidth = 28
+    $completed = [math]::Floor($barWidth * ($step - 1) / $total)
     $percent = [math]::Floor(100 * ($step - 1) / $total)
-    $bar = ('━' * $completed) + ('·' * (20 - $completed))
+    $donePart = '━' * $completed
+    $restPart = '─' * ($barWidth - $completed)
     if (!$Compact) { Write-Host '' }
-    Write-Host ('  {0:00}/{1:00}  ' -f $step, $total) -ForegroundColor Cyan -NoNewline
+    Write-Host ('  [{0:00}/{1:00}]  ' -f $step, $total) -ForegroundColor Cyan -NoNewline
     Write-Host $label -ForegroundColor White
-    if (!$Compact) { Write-Host ('         {0}  {1,3}%' -f $bar, $percent) -ForegroundColor DarkCyan }
+    if (!$Compact) {
+        Write-Host '           ' -NoNewline
+        if ($donePart) { Write-Host $donePart -ForegroundColor Green -NoNewline }
+        if ($restPart) { Write-Host $restPart -ForegroundColor DarkGray -NoNewline }
+        Write-Host ('  {0,3}%' -f $percent) -ForegroundColor DarkCyan
+    }
 }
 
 function Write-GiaoBanComplete([string] $label, [switch] $Compact) {
     Clear-GiaoBanActivity
+    $width = 68
     Write-Host ''
-    Write-Host ('  ' + ('─' * 68)) -ForegroundColor DarkCyan
-    Write-Host "  ✓  $label" -ForegroundColor Green
-    if (!$Compact) { Write-Host ('     ' + ('━' * 20) + '  100%') -ForegroundColor Green }
+    Write-Host ('  ╭' + ('─' * $width) + '╮') -ForegroundColor DarkGreen
+    Write-Host '  │' -ForegroundColor DarkGreen -NoNewline
+    Write-Host ("   ✓  $label").PadRight($width) -ForegroundColor Green -NoNewline
+    Write-Host '│' -ForegroundColor DarkGreen
+    if (!$Compact) {
+        $bar = ('   ' + ('━' * 28) + '  100%').PadRight($width)
+        Write-Host '  │' -ForegroundColor DarkGreen -NoNewline
+        Write-Host $bar -ForegroundColor DarkGreen -NoNewline
+        Write-Host '│' -ForegroundColor DarkGreen
+    }
+    Write-Host ('  ╰' + ('─' * $width) + '╯') -ForegroundColor DarkGreen
     Write-Host ''
 }
 
 function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
     $actions = @{
-        '1' = @{ Title = 'SETUP DỰ ÁN'; Command = '-Setup'; Description = 'Cài đặt và kiểm tra các thành phần cần thiết.' }
-        '2' = @{ Title = 'CHẠY BÁO CÁO GIAO BAN'; Command = '-Start'; Description = 'Bật dịch vụ và mở địa chỉ Giao ban cho các khoa.' }
-        '3' = @{ Title = 'SAO LƯU DỮ LIỆU'; Command = '-Backup'; Description = 'Tạo bản sao được bảo vệ bằng mật khẩu.' }
-        '4' = @{ Title = 'NHẬP BẢN SAO LƯU'; Command = '-RestoreBackup'; Description = 'Kiểm tra và khôi phục dữ liệu từ bản sao.' }
+        '1' = @{ Title = 'SETUP DỰ ÁN'; Tag = 'CÀI ĐẶT'; Command = '-Setup'; Description = 'Chuẩn bị Node.js, MySQL, giao diện và cập nhật mã nguồn.' }
+        '2' = @{ Title = 'CHẠY BÁO CÁO GIAO BAN'; Tag = 'KHỞI ĐỘNG'; Command = '-Start'; Description = 'Bật HTTPS nội bộ, hiện chi tiết Wi-Fi/Ethernet và mở trang.' }
+        '3' = @{ Title = 'SAO LƯU DỮ LIỆU'; Tag = 'BẢO VỆ'; Command = '-Backup'; Description = 'Đóng gói và mã hóa toàn bộ cơ sở dữ liệu bằng mật khẩu.' }
+        '4' = @{ Title = 'NHẬP BẢN SAO LƯU'; Tag = 'KHÔI PHỤC'; Command = '-RestoreBackup'; Description = 'Giải mã, xác minh MySQL và khôi phục từ tệp .giaoban.' }
     }
     $powershell = Join-Path $PSHOME 'powershell.exe'
     $interactive = ![Console]::IsInputRedirected -and ![Console]::IsOutputRedirected
     while ($true) {
         if ($interactive) { Clear-Host }
-        Write-GiaoBanHeader 'BẢNG ĐIỀU KHIỂN MÁY CHỦ  /  LOCAL LAN'
-        $ready = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf
+        Write-GiaoBanHeader 'BẢNG ĐIỀU KHIỂN MÁY CHỦ  ·  MẠNG NỘI BỘ (LAN)'
+        $dataDir = if (Get-Command Get-OperationsDataDirectory -ErrorAction SilentlyContinue) {
+            try { Get-OperationsDataDirectory $runtime } catch { $env:GIAOBAN_DATA_DIR }
+        } else { $env:GIAOBAN_DATA_DIR }
+        $ready = ($dataDir -and (Test-Path -LiteralPath (Join-Path $dataDir 'initialized') -PathType Leaf)) -or
+                 (Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf)
         $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
         $running = ($listeners | Where-Object Port -eq 3019) -and ($listeners | Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' })
-        $state = if ($running) { 'DỊCH VỤ ĐANG CHẠY' } elseif ($ready) { 'ĐÃ CÀI ĐẶT · DỊCH VỤ ĐÃ TẮT' } else { 'CHƯA CÀI ĐẶT' }
-        Write-Host "  ●  $state" -ForegroundColor $(if ($running) { 'Green' } else { 'Gray' })
+        if ($running) {
+            Write-Host '  ●  DỊCH VỤ ĐANG CHẠY' -ForegroundColor Green -NoNewline
+            Write-Host '   ·   https://giaoban-ttytbinhlong.local/' -ForegroundColor DarkCyan
+        } elseif ($ready) {
+            Write-Host '  ●  ĐÃ CÀI ĐẶT' -ForegroundColor Yellow -NoNewline
+            Write-Host '   ·   Dịch vụ đang tắt (chọn [2] để bật)' -ForegroundColor Gray
+        } else {
+            Write-Host '  ○  CHƯA CÀI ĐẶT' -ForegroundColor DarkGray -NoNewline
+            Write-Host '   ·   Chọn [1] để thiết lập máy chủ lần đầu' -ForegroundColor Gray
+        }
         Write-Host ''
         foreach ($key in '1','2','3','4') {
             $action = $actions[$key]
             Write-Host "  [$key]  " -ForegroundColor Cyan -NoNewline
-            Write-Host $action.Title -ForegroundColor White
+            Write-Host $action.Title.PadRight(26) -ForegroundColor White -NoNewline
+            Write-Host "[$($action.Tag)]" -ForegroundColor DarkCyan
             Write-Host "       $($action.Description)" -ForegroundColor DarkGray
             Write-Host ''
         }
-        Write-Host ('  ' + ('─' * 68)) -ForegroundColor DarkCyan
+        Write-Host ('  ' + ('─' * 70)) -ForegroundColor DarkCyan
         Write-Host '  [0]  Đóng bảng điều khiển' -ForegroundColor Gray
         do {
             Write-Host ''
-            Write-Host '  Chọn tác vụ  ›  ' -ForegroundColor Cyan -NoNewline
+            Write-Host '  Chọn tác vụ (0–4)  ›  ' -ForegroundColor Cyan -NoNewline
             $line = [Console]::ReadLine()
             if ($null -eq $line) { return }
             $choice = $line.Trim()
@@ -132,12 +216,16 @@ function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
         } until ($actions.ContainsKey($choice))
         $action = $actions[$choice]
         if ($interactive) { Clear-Host }
-        Write-GiaoBanHeader $action.Title
+        Write-GiaoBanHeader "$($action.Title)  ·  $($action.Tag)"
         & $powershell -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File $launcher $action.Command
         Clear-GiaoBanActivity
-        if ($LASTEXITCODE -ne 0) { Write-Host '  Thao tác chưa hoàn tất. Xem thông báo lỗi ở trên.' -ForegroundColor Red }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ''
+            Write-Host '  ✗  Thao tác chưa hoàn tất. Xem thông báo lỗi ở trên.' -ForegroundColor Red
+        }
         Write-Host ''
-        Write-Host '  Nhấn Enter để trở về bảng điều khiển.' -ForegroundColor DarkCyan
+        Write-Host ('  ' + ('─' * 70)) -ForegroundColor DarkGray
+        Write-Host '  Nhấn Enter để trở về bảng điều khiển...' -ForegroundColor DarkCyan -NoNewline
         if ($null -eq [Console]::ReadLine()) { return }
     }
 }

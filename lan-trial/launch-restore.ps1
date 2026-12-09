@@ -253,6 +253,11 @@ function Open-RestoredReport {
                 Copy-Item -LiteralPath $src -Destination $dst -Force
             }
         }
+        $caTplSrc = Join-Path $PSScriptRoot 'windows-ca-installer.cmd'
+        $caTplDst = Join-Path $restore 'lan-trial\windows-ca-installer.cmd'
+        if ((Test-Path -LiteralPath $caTplSrc -PathType Leaf) -and (Test-Path -LiteralPath (Split-Path $caTplDst -Parent) -PathType Container)) {
+            Copy-Item -LiteralPath $caTplSrc -Destination $caTplDst -Force
+        }
         if (!(Test-RestoreFirewall $network $node)) {
             Write-Host '  Windows cần xác nhận mở cổng nội bộ (443, 3019, 3020, mDNS 5353). Chọn Yes khi được hỏi.' -ForegroundColor Yellow
             $firewall = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList @(

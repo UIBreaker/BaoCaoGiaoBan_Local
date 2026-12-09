@@ -61,4 +61,23 @@ try {
         Assert-Rejected { Read-GiaoBanPublicCa $invalid (Get-TestHash $invalid) }
     } finally { $valid.Dispose(); $expired.Dispose(); $leaf.Dispose() }
 } finally { $rsa.Dispose() }
-Write-Output 'PASS: first install, repeat install, policy rejection, hash mismatch, expired CA, non-CA and invalid bytes. No Windows trust store or database was changed.'
+
+# Verify surgical removal of giaoban-ttytbinhlong.local ssl_cert_decisions without altering other Chrome settings.
+$samplePref = '{"browser":{"check_default_browser":false},"profile":{"content_settings":{"exceptions":{"ssl_cert_decisions":{"https://other.example:443,*":{"setting":{"cert_exceptions_map":{"abc":1}}},"https://giaoban-ttytbinhlong.local:443,*":{"last_modified":"1337","setting":{"cert_exceptions_map":{"xyz":1}}}}}}}}'
+$cleanedPref = Remove-GiaoBanSslDecision $samplePref
+$parsed = $cleanedPref | ConvertFrom-Json
+if ($parsed.profile.content_settings.exceptions.ssl_cert_decisions.'https://giaoban-ttytbinhlong.local:443,*') {
+    throw 'Failed to remove giaoban-ttytbinhlong.local ssl_cert_decisions entry.'
+}
+if (!$parsed.profile.content_settings.exceptions.ssl_cert_decisions.'https://other.example:443,*') {
+    throw 'Unrelated ssl_cert_decisions entry was removed.'
+}
+if ($parsed.browser.check_default_browser -ne $false) {
+    throw 'Unrelated Chrome preference was modified.'
+}
+$onlyGiaoBan = '{"profile":{"content_settings":{"exceptions":{"ssl_cert_decisions":{"https://giaoban-ttytbinhlong.local:443,*":{"setting":{}}}}}}}'
+$cleanedOnly = Remove-GiaoBanSslDecision $onlyGiaoBan
+if (@(($cleanedOnly | ConvertFrom-Json).profile.content_settings.exceptions.ssl_cert_decisions.PSObject.Properties).Count -ne 0) {
+    throw 'Single giaoban ssl_cert_decisions entry was not cleared.'
+}
+Write-Output 'PASS: first install, repeat install, policy rejection, hash mismatch, expired CA, non-CA, invalid bytes, and Chrome ssl_cert_decisions cleanup. No Windows trust store or database was changed.'

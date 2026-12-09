@@ -1079,46 +1079,62 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--focus-ring); }
   z-index: 120;
 }
 .auth-ca-pill {
-  background-color: rgba(255, 251, 235, 0.94);
+  background: linear-gradient(135deg, rgba(255, 251, 235, 0.97) 0%, rgba(254, 243, 199, 0.95) 100%);
   border: 1.5px solid #F59E0B;
-  color: #B45309;
-  padding: 0.42rem 0.85rem;
+  color: #92400E;
+  padding: 0.46rem 0.92rem;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 0.78rem;
+  font-size: 0.79rem;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 4px 15px rgba(180, 83, 9, 0.14);
+  box-shadow: 0 6px 18px rgba(180, 83, 9, 0.18), 0 0 0 2px rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   transition: all 0.22s ease;
   touch-action: manipulation;
   white-space: nowrap;
 }
+.auth-ca-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #D97706;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28);
+  flex-shrink: 0;
+}
 .auth-ca-pill:hover {
-  background-color: #FFFFFF;
-  transform: scale(1.04);
+  background: #FFFFFF;
+  transform: translateY(-1px) scale(1.03);
   border-color: #D97706;
+  box-shadow: 0 8px 22px rgba(180, 83, 9, 0.24);
 }
 .auth-ca-pill:active {
   transform: scale(0.97);
 }
 .auth-ca-popover {
-  margin-top: 0.5rem;
-  width: min(320px, calc(100vw - 1.5rem));
-  background-color: rgba(255, 255, 255, 0.97);
+  margin-top: 0.55rem;
+  width: min(355px, calc(100vw - 1.5rem));
+  background-color: rgba(255, 255, 255, 0.98);
   border: 1.5px solid #BAE6FD;
-  border-radius: 14px;
-  padding: 0.85rem 1rem;
-  box-shadow: 0 12px 32px rgba(15, 44, 89, 0.18);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  border-radius: 16px;
+  padding: 0.95rem 1.05rem;
+  box-shadow: 0 16px 40px rgba(15, 44, 89, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: #0F2C59;
   font-size: 0.79rem;
-  line-height: 1.5;
+  line-height: 1.52;
   box-sizing: border-box;
+}
+.auth-ca-steps {
+  margin: 0 0 0.6rem;
+  padding-left: 1.2rem;
+}
+.auth-ca-steps li {
+  margin-bottom: 0.35rem;
 }
 
 /* Mobile & Tablet Login / Register Layout (Preserves Original Medical Identity) */

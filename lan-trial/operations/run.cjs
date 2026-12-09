@@ -4,16 +4,15 @@ const path = require('node:path');
 const net = require('node:net');
 const https = require('node:https');
 const os = require('node:os');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
+const execute = require('node:util').promisify(execFile);
 const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const mysql = require('mysql2/promise');
 const trial = require('./config.cjs');
-
-const initialized = path.join(trial.state, 'initialized');
-const [command = 'start', argument] = process.argv.slice(2);
-const namedHost = process.argv[4];
+const { createLog } = require('./rotating-log.cjs');
+const { processLock } = require('./process-lock.cjs');
 
 function createHttpsWeb(tls, authority, app) {
   return https.createServer(tls, (req, res) => {
@@ -58,31 +57,22 @@ function webSettings(ip) {
   } };
 }
 
-function initialize(executable) {
-  assert(executable && path.isAbsolute(executable), 'Supply the absolute path to MySQL 8.4 mysqld.exe.');
-  assert.match(execFileSync(executable, ['--no-defaults', '--version'], { encoding: 'utf8' }), /8\.4\.\d+.*MySQL Community Server/);
-  fs.mkdirSync(trial.state, { recursive: true });
-  assert(!fs.existsSync(trial.data), 'The trial datadir already exists. Use start with the existing trial config.');
-  const config = {
-    executable,
-    host: trial.host,
-    port: trial.port,
-    database: trial.database,
-    user: 'restore_ops_app',
-    password: randomBytes(32).toString('hex'),
-    rootPassword: randomBytes(32).toString('hex'),
-    jwtSecret: randomBytes(32).toString('hex'),
-  };
-  fs.writeFileSync(trial.configFile, JSON.stringify(config, null, 2), { flag: 'wx' });
-  execFileSync(executable, [...mysqlArgs(config), '--initialize-insecure'], { stdio: 'inherit', windowsHide: true });
+async function renewHttps(ip, servers) {
+  await execute('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    path.join(__dirname, 'Setup-OfficeHttps.ps1'), '-LanIp', ip, '-DataDirectory', trial.state, '-Renew'],
+  { windowsHide: true, timeout: 60000 });
+  const updated = webSettings(ip);
+  for (const server of servers.filter(Boolean)) server.setSecureContext(updated.tls);
 }
 
 function mysqlArgs(config) {
   return [
     '--no-defaults',
+    '--no-monitor',
     `--basedir=${path.dirname(path.dirname(config.executable))}`,
     `--datadir=${trial.data}`,
     `--tmpdir=${trial.state}`,
+    `--pid-file=${path.join(trial.state, 'mysql.pid')}`,
     `--bind-address=${trial.host}`,
     `--port=${trial.port}`,
     '--mysqlx=OFF',
@@ -97,180 +87,154 @@ function mysqlArgs(config) {
   ];
 }
 
+
+function privateDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true });
+  if (process.platform === 'win32') {
+    const sid = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }).match(/S-1-5-[0-9-]+/)?.[0];
+    assert(sid, 'Cannot determine Windows identity.');
+    execFileSync('icacls.exe', [directory, '/inheritance:r', '/grant:r',
+      ...[...new Set([sid, 'S-1-5-18', 'S-1-5-32-544'])].map(id => `*${id}:(OI)(CI)F`)], { windowsHide: true, stdio: 'pipe' });
+  }
+}
+
+function initialize(executable, credentials) {
+  assert(executable && path.isAbsolute(executable), 'Supply an absolute mysqld.exe path.');
+  assert.match(execFileSync(executable, ['--no-defaults', '--version'], { encoding: 'utf8', windowsHide: true }), /8\.4\.\d+.*MySQL Community Server/);
+  privateDirectory(trial.state);
+  assert(!fs.existsSync(trial.data) && !fs.existsSync(trial.configFile), 'Data/config already exists; refusing to initialize over it.');
+  const config = { executable, host: trial.host, port: trial.port, database: trial.database, user: 'restore_ops_app',
+    password: randomBytes(32).toString('hex'), rootPassword: randomBytes(32).toString('hex'), jwtSecret: randomBytes(32).toString('hex'), ...credentials };
+  config.executable = executable;
+  fs.writeFileSync(trial.configFile, JSON.stringify(config, null, 2), { flag: 'wx' });
+  execFileSync(executable, [...mysqlArgs(config), '--initialize-insecure'], { windowsHide: true, stdio: 'pipe', timeout: 120000 });
+  return trial.readConfig();
+}
+
 async function stop(config) {
   const admin = await mysql.createConnection(trial.settings(config, true));
-  try {
-    await trial.verify(admin);
-    await admin.query('SHUTDOWN');
-  } finally {
-    await admin.end();
-  }
+  try { await trial.verify(admin); await admin.query({ sql: 'SHUTDOWN', timeout: 10000 }); }
+  finally { await admin.end(); }
 }
 
-async function startMysql(config) {
-  const logPath = path.join(trial.state, 'mysql.log');
-  const log = fs.createWriteStream(logPath, { flags: 'a' });
+async function startMysql(config, initializing = false) {
+  const log = createLog(path.join(trial.logs, 'mysql.log'));
+  log.on('error', error => { console.error('MySQL log failed:', error.code); child.kill(); });
   const child = spawn(config.executable, mysqlArgs(config), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const exited = new Promise(resolve => {
-    child.once('exit', resolve);
-    child.once('error', resolve);
-  });
-  let output = '';
-  let ready = false;
-  const readyMessage = new RegExp('ready for connections[^\\r\\n]*port: ' + trial.port + '\\b', 'i');
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on('data', chunk => {
-      log.write(chunk);
-      output = (output + chunk).slice(-8192);
-      ready ||= readyMessage.test(output);
-    });
-  }
+  const exited = new Promise(resolve => { child.once('exit', (code, signal) => resolve({ code, signal })); child.once('error', resolve); });
+  for (const stream of [child.stdout, child.stderr]) stream.pipe(log, { end: false });
+  child.once('close', () => log.end());
   try {
-    for (let attempt = 0; attempt < 240 && !ready; attempt++) {
-      const result = await Promise.race([exited.then(() => 'exited'), delay(250)]);
-      assert.notEqual(result, 'exited', `MySQL did not start. See ${logPath}.`);
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) throw new Error('MySQL exited before readiness.');
+      let connection;
+      try {
+        connection = await mysql.createConnection({ ...trial.settings(config, true), ...(initializing ? { password: '' } : {}) });
+        await trial.verify(connection);
+        return { child, exited };
+      } catch (error) {
+        if (!['ECONNREFUSED', 'ER_SERVER_SHUTDOWN', 'PROTOCOL_CONNECTION_LOST', 'ETIMEDOUT', 'EHOSTUNREACH'].includes(error.code)) throw error;
+        await delay(250);
+      }
+      finally { if (connection) await connection.end(); }
     }
-    assert(ready && child.exitCode === null, `MySQL readiness not verified. See ${logPath}.`);
-    child.once('close', () => log.end());
-    return { child, exited };
-  } catch (error) {
-    if (child.exitCode === null) child.kill();
-    log.end();
-    throw error;
-  }
+    throw new Error('MySQL startup timeout. See mysql.log.');
+  } catch (error) { child.kill(); await exited; throw error; }
 }
 
-async function main() {
-  assert(['init', 'start', 'stop', 'check', 'verify-store'].includes(command), 'Unknown operations command.');
-  // Reject inherited connection settings before initializing even an empty datadir.
-  trial.rejectOverrides();
-  if (command === 'init') initialize(argument);
-  const config = trial.readConfig();
-  if (command !== 'init') assert(fs.existsSync(initialized), 'Complete trial initialization first.');
-  if (command === 'stop') return stop(config);
-  if (command === 'check') return trial.enableApp(config);
-  const listener = command === 'start' ? webSettings(argument || trial.host) : null;
-  if (namedHost) {
-    assert(command === 'start' && ['giaoban.ttytbinhlong.internal', 'giaoban-ttytbinhlong.local'].includes(namedHost) && listener.tls,
-      'The named endpoint requires the verified LAN HTTPS listener.');
-  }
-
-  let pool;
-  let web;
-  let namedWeb;
-  let certificateWeb;
-  let mdns;
-  let shutdown;
-  let mysqlProcess;
+async function runWeb(ip, namedHost) {
+  assert(process.env.GIAOBAN_WEB_CHILD === '1', 'Start the watchdog instead of a standalone web process.');
+  const lock = await processLock(33321);
   const sockets = new Set();
-  const trackSocket = socket => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-  };
+  const track = socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); };
+  let pool, web, namedWeb, certificateWeb, mdns, shutdown, renewalTimer, renewing;
   try {
-    mysqlProcess = await startMysql(config);
-    if (command === 'init') {
-      const admin = await mysql.createConnection({ ...trial.settings(config, true), password: '' });
-      try {
-        await trial.verify(admin);
-        await require('../provision.cjs').provision(admin, config);
-      } finally {
-        await admin.end();
-      }
-    }
-
-    await trial.enableApp(config);
-    if (command === 'verify-store') {
-      const connection = await mysql.createConnection(trial.settings(config));
-      try {
-        await trial.verify(connection);
-        const [[admin]] = await connection.query("SELECT COUNT(*) AS total FROM users WHERE role = 'admin'");
-        assert(Number(admin.total) > 0, 'Backup does not contain an administrator.');
-        for (const table of ['reports', 'transfer_cases', 'surgery_cases', 'death_cases', 'critical_cases', 'custom_form_submissions']) {
-          await connection.query('SELECT 1 FROM ?? LIMIT 1', [table]);
-        }
-      } finally {
-        await connection.end();
-      }
-      return;
-    }
-    pool = require('../server/src/config/db');
+    const listener = webSettings(ip);
+    if (namedHost) assert(['giaoban.ttytbinhlong.internal', 'giaoban-ttytbinhlong.local'].includes(namedHost) && listener.tls);
+    await trial.enableApp(trial.readConfig());
+    pool = require(path.join(trial.root, 'server/src/config/db'));
     await pool.ensureSchema();
-    if (command === 'init') {
-      await require('../provision.cjs').provisionAccounts(pool);
-      fs.writeFileSync(initialized, 'ready\n', { flag: 'wx' });
-      return;
-    }
-
-    const { ip, authority, tls } = listener;
-    assert(fs.existsSync(path.join(trial.root, 'client', 'dist', 'index.html')), 'Build the LAN frontend first.');
-    const app = require('../server/src/app');
-    if (!tls) {
-      web = app.listen(trial.webPort, ip);
-    } else {
-      web = createHttpsWeb(tls, authority, app).listen(trial.webPort, ip);
-    }
-    web.on('connection', trackSocket);
-    await once(web, 'listening');
+    const app = require(path.join(trial.root, 'server/src/app'));
+    web = listener.tls ? createHttpsWeb(listener.tls, listener.authority, app).listen(trial.webPort, ip) : app.listen(trial.webPort, ip);
+    web.on('connection', track); await once(web, 'listening');
     if (listener.tls) {
       const certificates = require('./certificates.cjs');
       certificateWeb = (await certificates.createCertificateServer(ip,
-        fs.readFileSync(path.join(trial.root, 'giao-ban-lan-ca.cer')),
-        fs.readFileSync(path.join(trial.root, 'giao-ban-lan.mobileconfig')))).listen(certificates.port, ip);
-      certificateWeb.on('connection', trackSocket);
-      await once(certificateWeb, 'listening');
-      console.log('Certificate downloads: ' + certificates.certificateUrl(ip));
+        fs.readFileSync(path.join(trial.state, 'giao-ban-lan-ca.cer')),
+        fs.readFileSync(path.join(trial.state, 'giao-ban-lan.mobileconfig')))).listen(certificates.port, ip);
+      certificateWeb.on('connection', track); await once(certificateWeb, 'listening');
     }
     if (namedHost) {
-      namedWeb = createHttpsWeb(tls, namedHost, app).listen(443, ip);
-      namedWeb.on('connection', trackSocket);
-      await once(namedWeb, 'listening');
+      namedWeb = createHttpsWeb(listener.tls, namedHost, app).listen(443, ip);
+      namedWeb.on('connection', track); await once(namedWeb, 'listening');
       if (namedHost === 'giaoban-ttytbinhlong.local') {
         mdns = await require('./mdns.cjs').startMdns(ip);
         fs.writeFileSync(path.join(trial.state, 'mdns-ready-ip.txt'), ip);
       }
-      console.log('Use https://' + namedHost + '/');
     }
-    if (authority) console.log('Use https://' + authority);
-    console.log(`LAN web listening on ${ip}:${trial.webPort}.`);
-    const result = await Promise.race([
-      new Promise(resolve => {
-        shutdown = resolve;
-        process.once('SIGINT', shutdown);
-        process.once('SIGTERM', shutdown);
-      }),
-      mysqlProcess.exited,
-      ...(mdns ? [mdns.failed] : []),
-    ]);
-    if (result instanceof Error) throw result;
+    if (listener.tls) {
+      // Renew even if a healthy web process runs for longer than a certificate's lifetime.
+      // This updates the live TLS context without dropping HTTP requests or restarting MySQL.
+      renewalTimer = setInterval(() => {
+        if (renewing) return;
+        renewing = renewHttps(ip, [web, namedWeb])
+          .catch(error => { console.error('HTTPS renewal failed:', error.code || error.message); })
+          .finally(() => { renewing = undefined; });
+      }, 24 * 3600000);
+      renewalTimer.unref();
+    }
+    console.log(`Web ready: ${ip}:${trial.webPort}`);
+    await Promise.race([new Promise(resolve => {
+      shutdown = resolve;
+      process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
+      process.stdin.once('end', shutdown); process.stdin.resume();
+    }), ...(mdns ? [mdns.failed.then(error => { throw error; })] : [])]);
   } finally {
-    if (shutdown) {
-      process.removeListener('SIGINT', shutdown);
-      process.removeListener('SIGTERM', shutdown);
-    }
-    if (mdns) {
-      fs.rmSync(path.join(trial.state, 'mdns-ready-ip.txt'), { force: true });
-      await mdns.shutdown();
-    }
+    clearInterval(renewalTimer);
+    if (renewing) await renewing;
+    if (shutdown) { process.removeListener('SIGINT', shutdown); process.removeListener('SIGTERM', shutdown); process.stdin.removeListener('end', shutdown); }
+    if (mdns) { await mdns.shutdown(); fs.rmSync(path.join(trial.state, 'mdns-ready-ip.txt'), { force: true }); }
     await closeWebServers([namedWeb, web, certificateWeb], sockets);
     if (pool) await pool.end();
-    if (mysqlProcess && mysqlProcess.child.exitCode === null) {
-      try {
-        await stop(config);
-        await mysqlProcess.exited;
-      } catch (error) {
-        mysqlProcess.child.kill();
-        throw error;
-      }
-    }
+    await new Promise(resolve => lock.close(resolve));
   }
 }
 
-if (require.main === module) {
-  main().catch(error => {
-    console.error(error.code?.startsWith('ER_') ? error.code : error.message);
-    process.exitCode = 1;
-  });
+async function main() {
+  process.env.GIAOBAN_PROFILE = 'operations';
+  const [command = 'start', argument, namedHost] = process.argv.slice(2);
+  trial.rejectOverrides();
+  if (command === 'start') return require('./watchdog.cjs').main(argument, namedHost);
+  if (command === 'stop' || command === 'status') return require('./watchdog.cjs').control(command);
+  if (command === 'web') return runWeb(argument || trial.host, namedHost);
+  if (command === 'check') return trial.enableApp(trial.readConfig());
+  assert(command === 'init', 'Use init, start, stop, status or check.');
+  const lock = await processLock(33320);
+  let mysqlProcess, config;
+  try {
+    const portGuard = await processLock(trial.port); await new Promise(resolve => portGuard.close(resolve));
+    config = initialize(argument);
+    mysqlProcess = await startMysql(config, true);
+    const admin = await mysql.createConnection({ ...trial.settings(config, true), password: '' });
+    try { await trial.verify(admin); await require('./provision.cjs').provision(admin, config); }
+    finally { await admin.end(); }
+    await trial.enableApp(config);
+    const pool = require(path.join(trial.root, 'server/src/config/db'));
+    try { await pool.ensureSchema(); await require('./provision.cjs').provisionAccounts(pool); }
+    finally { await pool.end(); }
+    fs.writeFileSync(path.join(trial.state, 'initialized'), 'ready\n', { flag: 'wx' });
+  } finally {
+    try {
+      if (mysqlProcess && mysqlProcess.child.exitCode === null) {
+        try { await stop(config); }
+        catch (error) { mysqlProcess.child.kill(); throw error; }
+        finally { await mysqlProcess.exited; }
+      }
+    } finally { await new Promise(resolve => lock.close(resolve)); }
+  }
 }
 
 module.exports = main;
+Object.assign(module.exports, { mysqlArgs, startMysql, stop, initialize, privateDirectory, closeWebServers, createHttpsWeb, renewHttps });
+if (require.main === module) main().catch(error => { console.error(error.code || error.message); process.exitCode = 1; });

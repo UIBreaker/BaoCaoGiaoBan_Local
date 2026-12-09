@@ -3,6 +3,8 @@
 $qa = Join-Path (Split-Path $PSScriptRoot -Parent) ('build\source-update-qa-' + [guid]::NewGuid().ToString('N'))
 $project = Join-Path $qa 'source'
 $runtime = Join-Path $qa 'runtime'
+$env:GIAOBAN_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) ('giaoban-source-test-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($env:GIAOBAN_DATA_DIR)
 $guardCalls = 0
 # Isolate filesystem behavior; this test never opens a database or uses real credentials.
 function Read-OperationsConfig([string] $target, [string] $node) {
@@ -26,7 +28,7 @@ foreach ($relative in '.lan-trial/config.json','.lan-trial/mysql-data/report-dat
 }
 $code = Join-Path $runtime 'server/src/controller.js'
 [IO.File]::WriteAllText($code, 'old source')
-$pending = Join-Path $runtime '.lan-trial/source-update-pending'
+$pending = Join-Path $env:GIAOBAN_DATA_DIR 'source-update-pending'
 try {
     $script:activeTestService = $true
     $rejected = $false

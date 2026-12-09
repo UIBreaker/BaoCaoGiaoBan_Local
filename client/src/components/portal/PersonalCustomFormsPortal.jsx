@@ -45,31 +45,7 @@ const PersonalCustomFormsPortal = () => {
   const [hasAutoRedirected, setHasAutoRedirected] = useState(false);
 
   // Kiểm tra quyền phân bổ cho tài khoản hiện tại đối với từng biểu mẫu
-  const getUserFormPermission = (form) => {
-    if (!user) return 'none';
-    if (user.role === 'admin') return 'edit';
-
-    const perms = form?.permissions || [];
-    if (perms.length === 0) return 'edit'; // Mặc định mở nếu chưa đặt quyền
-
-    // 1. Kiểm tra trực tiếp theo username của tài khoản
-    const userPerm = perms.find(p => p.target_type === 'user' && p.target_value === user.username);
-    if (userPerm) return userPerm.permission; // 'edit' hoặc 'view'
-
-    // 2. Kiểm tra theo khoa phòng
-    const deptPerm = perms.find(p => p.target_type === 'department' && p.target_value === user.departmentCode);
-    if (deptPerm) return deptPerm.permission;
-
-    // 3. Kiểm tra theo role
-    const rolePerm = perms.find(p => p.target_type === 'role' && (p.target_value === user.role || p.target_value === 'staff' || p.target_value === 'personal'));
-    if (rolePerm) return rolePerm.permission;
-
-    // 4. Quyền toàn viện (all)
-    const allPerm = perms.find(p => p.target_type === 'all');
-    if (allPerm) return allPerm.permission;
-
-    return 'view'; // fallback view-only
-  };
+  const getUserFormPermission = (form) => form?.userPermission || 'none';
 
   const handleFillForm = (code) => {
     setSelectedFormCode(code);
@@ -95,18 +71,7 @@ const PersonalCustomFormsPortal = () => {
       const res = await customFormService.getAllForms();
       if (res && res.success) {
         // Filter forms accessible to this user
-        const accessible = (res.data || []).filter(f => {
-          if (!f.is_active) return false;
-          const perms = f.permissions || [];
-          if (perms.length === 0) return true;
-          return perms.some(p => {
-            if (p.target_type === 'all') return true;
-            if (p.target_type === 'user' && p.target_value === user?.username) return true;
-            if (p.target_type === 'role' && ['staff', 'personal'].includes(p.target_value)) return true;
-            if (p.target_type === 'department' && p.target_value === 'personal') return true;
-            return false;
-          });
-        });
+        const accessible = (res.data || []).filter(f => f.is_active && getUserFormPermission(f) !== 'none');
         setForms(accessible);
 
         // Tự động vào biểu mẫu ngay nếu tài khoản chỉ có duy nhất 1 biểu mẫu
@@ -141,7 +106,7 @@ const PersonalCustomFormsPortal = () => {
   const trackerForms = filteredForms.filter(f => f.form_type === 'tracker');
   const inputForms = filteredForms.filter(f => f.form_type !== 'tracker');
 
-  const todayStr = new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const todayStr = new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
   return (
     <div style={{

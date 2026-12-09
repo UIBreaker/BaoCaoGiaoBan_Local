@@ -13,6 +13,7 @@ const { auth } = require('./middleware/auth');
 const { getStaffByDepartment } = require('./controllers/staffController');
 const errorHandler = require('./middleware/errorHandler');
 const pool = require('./config/db');
+const { healthcheck } = require('./controllers/healthController');
 
 const app = express();
 
@@ -34,7 +35,8 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 const isPrivateIpv4 = ip => net.isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(ip);
 
 function readLanCa() {
-  const caPath = path.resolve(__dirname, '../../giao-ban-lan-ca.cer');
+  const config = require('../../lan-trial/config.cjs');
+  const caPath = path.join(config.logs ? config.state : path.resolve(__dirname, '../..'), 'giao-ban-lan-ca.cer');
   if (!fs.existsSync(caPath)) return null;
   try {
     const cert = new X509Certificate(fs.readFileSync(caPath));
@@ -52,7 +54,7 @@ function readLanCa() {
 function readWindowsCaInstaller(ca) {
   const prebuilt = path.join(ca.root, `chung-chi-thiet-bi-${ca.sha256.slice(0, 12)}`, 'Cai chung chi Giao ban.cmd');
   if (fs.existsSync(prebuilt)) return fs.readFileSync(prebuilt, 'utf8');
-  const templatePath = path.join(ca.root, 'lan-trial', 'windows-ca-installer.cmd');
+  const templatePath = path.resolve(__dirname, '../../lan-trial/windows-ca-installer.cmd');
   if (!fs.existsSync(templatePath)) return null;
   return fs.readFileSync(templatePath, 'utf8')
     .replace(/__GIAOBAN_CA_BASE64__/g, ca.raw.toString('base64'))
@@ -105,6 +107,8 @@ app.get('/api', (req, res) => {
     timestamp: new Date().toISOString()
   });
 });
+
+app.get('/api/health', healthcheck(pool));
 
 app.get('/api/system/ca-status', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');

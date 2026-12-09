@@ -1,3 +1,4 @@
+import { yesterdayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   FaChartLine,
@@ -42,9 +43,7 @@ const niceAxisMax = value => {
 const AnalyticsTab = ({ initialDate = '' }) => {
   const [selectedDate, setSelectedDate] = useState(() => {
     if (initialDate) return initialDate;
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toISOString().split('T')[0];
+    return yesterdayInVietnam();
   });
   const [range, setRange] = useState('day'); // 'day' | 'month' | 'year'
   const [activeMetricFilter, setActiveMetricFilter] = useState('all');

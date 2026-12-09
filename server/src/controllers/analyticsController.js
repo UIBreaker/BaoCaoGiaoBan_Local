@@ -1,3 +1,4 @@
+const { todayInVietnam } = require('../utils/vietnamDate');
 const pool = require('../config/db');
 
 const parseMetricNum = (val) => {
@@ -116,7 +117,7 @@ const computeComparison = (currentVal, prevVal) => {
 const getHospitalAnalytics = async (req, res, next) => {
   try {
     const range = req.query.range || 'day';
-    const targetDate = req.query.date || new Date().toISOString().split('T')[0];
+    const targetDate = req.query.date || todayInVietnam();
 
     // 1. Query all reports & clinical cases
     const [reports] = await pool.query(

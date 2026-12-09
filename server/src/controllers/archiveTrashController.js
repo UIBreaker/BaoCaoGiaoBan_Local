@@ -1,13 +1,7 @@
+const { todayInVietnam } = require('../utils/vietnamDate');
 const crypto = require('crypto');
 const pool = require('../config/db');
 
-const todayInVietnam = () => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(new Date());
-  const part = type => parts.find(item => item.type === type).value;
-  return `${part('year')}-${part('month')}-${part('day')}`;
-};
 
 const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(`${value}T00:00:00Z`)) &&

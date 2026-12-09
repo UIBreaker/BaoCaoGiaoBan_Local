@@ -1,3 +1,4 @@
+import { shiftDate, todayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect } from 'react';
 import { 
   FaChartLine, 
@@ -25,7 +26,7 @@ import MedicalLoader from '../../common/MedicalLoader';
 
 const TrackerWidgetView = ({ formCode, onBack, isEmbedded = false }) => {
   const [trackerData, setTrackerData] = useState(null);
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => todayInVietnam());
   const [loading, setLoading] = useState(true);
   const [activeCaseTab, setActiveCaseTab] = useState('all'); // for clinical_cases: 'all' | 'transfer' | 'surgery' | 'critical' | 'death'
 
@@ -58,14 +59,12 @@ const TrackerWidgetView = ({ formCode, onBack, isEmbedded = false }) => {
   };
 
   const handleShiftDate = (days) => {
-    const d = new Date(selectedDate);
-    d.setDate(d.getDate() + days);
-    const newStr = d.toISOString().split('T')[0];
+    const newStr = shiftDate(selectedDate, days);
     setSelectedDate(newStr);
   };
 
   const handleSetToday = () => {
-    setSelectedDate(new Date().toISOString().split('T')[0]);
+    setSelectedDate(todayInVietnam());
   };
 
   return (

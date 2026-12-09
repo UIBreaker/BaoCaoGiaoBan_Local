@@ -1,3 +1,4 @@
+import { yesterdayInVietnam } from '../utils/vietnamDate';
 import React, { useState, useEffect, useRef, useContext, useCallback, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
@@ -155,9 +156,7 @@ const AdminDashboard = () => {
 
   // Report Date State
   const [date, setDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return d.toISOString().split('T')[0];
+    return yesterdayInVietnam();
   });
   
   const [statusList, setStatusList] = useState([]);

@@ -39,12 +39,12 @@
 
 > [!IMPORTANT]
 > **Triển khai nhanh trên Windows:** Xem hướng dẫn đầy đủ tại **[HUONG_DAN_WINDOWS.md](HUONG_DAN_WINDOWS.md)**.
-> 1. Mở tệp `Khởi động.cmd` tại thư mục gốc.
-> 2. Chọn **`[1] Setup`** (lần đầu cài đặt) → chọn **`[2] Chạy Báo Cáo Giao Ban`**.
+> 1. Chuẩn bị thư viện và chạy `npm run build`.
+> 2. Cài `lan-trial/operations/Install-WindowsService.ps1` bằng PowerShell Administrator theo hướng dẫn Windows để tự chạy bằng SYSTEM khi bật máy.
 > 3. Truy cập trong mạng LAN tại: **`https://giaoban-ttytbinhlong.local/`** *(sử dụng mDNS nội bộ và chứng chỉ CA do IT cài sẵn trên thiết bị)*.
 
 > [!WARNING]
-> **Lưu ý khi cập nhật máy chủ đang vận hành:** Luôn sao lưu bằng tùy chọn **`[3]`** trước khi cập nhật và **giữ nguyên** hai thư mục `build/` và `.lan-trial/`. Repository này chỉ chứa mã nguồn — không lưu trữ báo cáo, dữ liệu MySQL, mật khẩu hay chứng chỉ của máy chủ.
+> **Lưu ý khi cập nhật máy chủ đang vận hành:** Sao lưu trước khi cập nhật. Bản vận hành mới giữ DB, khóa HTTPS, cấu hình và log ngoài repository tại `C:\BaoCaoGiaoBan_Data` (hoặc `GIAOBAN_DATA_DIR`). Bản Windows cũ cần di chuyển bằng installer và kiểm tra backup/restore trước khi thu hồi dữ liệu trong `build/restore-ops`; không xóa bản cũ khi chưa hoàn tất di chuyển.
 
 ---
 

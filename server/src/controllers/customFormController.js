@@ -1,4 +1,45 @@
 const pool = require('../config/db');
+const { todayInVietnam } = require('../utils/vietnamDate');
+
+function formPermission(user, permissions) {
+  if (user.role === 'admin' || permissions.length === 0) return 'edit';
+  const assigned = permissions.find(p => p.target_type === 'user' && p.target_value === user.username)
+    || permissions.find(p => ['department', 'dept'].includes(p.target_type) && p.target_value === user.departmentCode)
+    || permissions.find(p => p.target_type === 'role' && p.target_value === user.role)
+    || permissions.find(p => p.target_type === 'all');
+  return assigned?.permission || 'none';
+}
+
+async function loadFormAccess(formId, user) {
+  const [permissions] = await pool.execute('SELECT * FROM custom_form_permissions WHERE form_id = ?', [formId]);
+  return { permissions, permission: formPermission(user, permissions) };
+}
+
+function submissionScope(user, alias = 's') {
+  if (user.role === 'admin') return { sql: '', params: [] };
+  if (!user.departmentCode) return { sql: ' AND 1 = 0', params: [] };
+  const personal = user.departmentCode === 'personal';
+  return {
+    sql: ` AND ${alias}.department_code = ?${personal ? ` AND ${alias}.submitted_by_user = ?` : ''}`,
+    params: personal ? [user.departmentCode, user.username] : [user.departmentCode]
+  };
+}
+
+function ownsDepartment(user, submission) {
+  return user.role === 'admin' || (Boolean(user.departmentCode) &&
+    submission.department_code === user.departmentCode &&
+    (user.departmentCode !== 'personal' || submission.submitted_by_user === user.username));
+}
+
+function trackerDepartment(req, res) {
+  const requested = req.query.department_code;
+  if (req.user.role === 'admin') return requested && requested !== 'all' ? requested : null;
+  if (!req.user.departmentCode || (requested && requested !== 'all' && requested !== req.user.departmentCode)) {
+    res.status(403).json({ success: false, error: 'Không thể xem dữ liệu khoa khác.' });
+    return false;
+  }
+  return req.user.departmentCode;
+}
 
 const safeParse = (str, fallback = {}) => {
   if (!str) return fallback;
@@ -29,11 +70,12 @@ const parseCaseImages = (caseItem) => {
 // 1. Get All Custom Forms
 const getAllForms = async (req, res, next) => {
   try {
+    const scope = submissionScope(req.user);
     const [forms] = await pool.execute(
       `SELECT f.*, 
-        (SELECT COUNT(*) FROM custom_form_submissions s WHERE s.form_id = f.id) as submissions_count
+        (SELECT COUNT(*) FROM custom_form_submissions s WHERE s.form_id = f.id${scope.sql}) as submissions_count
        FROM custom_forms f
-       ORDER BY f.created_at DESC`
+       ORDER BY f.created_at DESC`, scope.params
     );
 
     const [permissions] = await pool.execute('SELECT * FROM custom_form_permissions');
@@ -43,13 +85,14 @@ const getAllForms = async (req, res, next) => {
       const subCount = Number(form.submissions_count || 0);
       return {
         ...form,
+        userPermission: formPermission(req.user, formPerms),
         submissions_count: subCount,
         total_submissions: subCount,
         schema_json: safeParse(form.schema_json, []),
         tracker_config: safeParse(form.tracker_config, {}),
         permissions: formPerms
       };
-    });
+    }).filter(form => form.userPermission !== 'none');
 
     res.json({
       success: true,
@@ -80,10 +123,14 @@ const getFormByCode = async (req, res, next) => {
       [form.id]
     );
 
+    const permission = formPermission(req.user, permissions);
+    if (permission === 'none') return res.status(403).json({ success: false, error: 'Không có quyền xem biểu mẫu này.' });
+
     res.json({
       success: true,
       data: {
         ...form,
+        userPermission: permission,
         schema_json: safeParse(form.schema_json, []),
         tracker_config: safeParse(form.tracker_config, {}),
         permissions
@@ -290,23 +337,13 @@ const submitFormData = async (req, res, next) => {
     }
 
     const form = forms[0];
-    if (req.user.role !== 'admin') {
-      const [permissions] = await pool.execute(
-        'SELECT target_type, target_value, permission FROM custom_form_permissions WHERE form_id = ?',
-        [form.id],
-      );
-      const user = req.user;
-      const assigned = permissions.find(p => p.target_type === 'user' && p.target_value === user.username)
-        || permissions.find(p => ['department', 'dept'].includes(p.target_type) && p.target_value === user.departmentCode)
-        || permissions.find(p => p.target_type === 'role' && p.target_value === user.role)
-        || permissions.find(p => p.target_type === 'all');
-      if (permissions.length && assigned?.permission !== 'edit') {
-        return res.status(403).json({ success: false, error: 'Tài khoản không có quyền nộp biểu mẫu này.' });
-      }
+    const { permission } = await loadFormAccess(form.id, req.user);
+    if (permission !== 'edit' || !req.user.departmentCode) {
+      return res.status(403).json({ success: false, error: 'Tài khoản không có quyền nộp biểu mẫu này.' });
     }
     const userDept = req.user?.departmentCode || 'admin';
     const username = req.user?.username || 'Unknown';
-    const subDate = submission_date || new Date().toISOString().split('T')[0];
+    const subDate = submission_date || todayInVietnam();
 
     const [result] = await pool.execute(
       `INSERT INTO custom_form_submissions (form_id, submitted_by_user, department_code, submission_date, submission_data)
@@ -336,6 +373,9 @@ const getFormSubmissions = async (req, res, next) => {
     }
 
     const form = forms[0];
+    const { permissions, permission } = await loadFormAccess(form.id, req.user);
+    if (permission === 'none') return res.status(403).json({ success: false, error: 'Không có quyền xem biểu mẫu này.' });
+    const scope = submissionScope(req.user);
     let query = `
       SELECT s.*, 
              CASE 
@@ -348,9 +388,9 @@ const getFormSubmissions = async (req, res, next) => {
       FROM custom_form_submissions s
       LEFT JOIN users u ON s.department_code = u.department_code
       LEFT JOIN system_users su ON (s.submitted_by_user = su.username OR s.submitted_by_user = su.full_name)
-      WHERE s.form_id = ?
+      WHERE s.form_id = ?${scope.sql}
     `;
-    const params = [form.id];
+    const params = [form.id, ...scope.params];
 
     if (date && date.trim() !== '') {
       query += ' AND DATE(s.submission_date) = DATE(?)';
@@ -364,10 +404,7 @@ const getFormSubmissions = async (req, res, next) => {
     const formatted = submissions.map(s => {
       let subDateStr = s.submission_date;
       if (s.submission_date instanceof Date) {
-        const y = s.submission_date.getFullYear();
-        const m = String(s.submission_date.getMonth() + 1).padStart(2, '0');
-        const d = String(s.submission_date.getDate()).padStart(2, '0');
-        subDateStr = `${y}-${m}-${d}`;
+        subDateStr = todayInVietnam(s.submission_date);
       } else if (typeof s.submission_date === 'string' && s.submission_date.includes('T')) {
         subDateStr = s.submission_date.split('T')[0];
       }
@@ -387,7 +424,8 @@ const getFormSubmissions = async (req, res, next) => {
         title: form.title,
         theme_color: form.theme_color,
         schema_json: safeParse(form.schema_json, []),
-        permissions: safeParse(form.permissions, [])
+        permissions,
+        userPermission: permission
       },
       data: formatted
     });
@@ -419,32 +457,14 @@ const deleteFormSubmission = async (req, res, next) => {
 
     const submission = submissions[0];
 
-    // Check permission to delete
-    let canDelete = false;
-    if (user.role === 'admin') {
-      canDelete = true;
-    } else if (submission.submitted_by_user === user.username) {
-      canDelete = true;
-    } else {
-      const [permissions] = await pool.execute('SELECT * FROM custom_form_permissions WHERE form_id = ?', [form.id]);
-      const perms = permissions.length > 0 ? permissions : [{ target_type: 'all', target_value: 'all', permission: 'edit' }];
-      const hasEditPerm = perms.some(p => {
-        if (p.permission !== 'edit') return false;
-        if (p.target_type === 'all') return true;
-        if (p.target_type === 'user' && (p.target_value === user.username || p.target_value === user.departmentCode)) return true;
-        if (p.target_type === 'dept' && p.target_value === user.departmentCode) return true;
-        return false;
-      });
-      if (hasEditPerm) {
-        canDelete = true;
-      }
+    const { permission } = await loadFormAccess(form.id, user);
+    if (permission !== 'edit' || !ownsDepartment(user, submission)) {
+      return res.status(403).json({ success: false, error: 'Bạn không có quyền xóa bản ghi này.' });
     }
 
-    if (!canDelete) {
-      return res.status(403).json({ success: false, error: 'Bạn không có quyền xóa bản ghi này (Chỉ người được cấp quyền sửa hoặc Admin mới có thể xóa).' });
-    }
-
-    await pool.execute('DELETE FROM custom_form_submissions WHERE id = ?', [submissionId]);
+    const scope = submissionScope(user, 'custom_form_submissions');
+    await pool.execute(`DELETE FROM custom_form_submissions WHERE id = ? AND form_id = ?${scope.sql}`,
+      [submissionId, form.id, ...scope.params]);
 
     res.json({
       success: true,
@@ -479,28 +499,8 @@ const updateFormSubmission = async (req, res, next) => {
 
     const submission = submissions[0];
 
-    // Check permission to edit
-    let canEdit = false;
-    if (user.role === 'admin') {
-      canEdit = true;
-    } else if (submission.submitted_by_user === user.username) {
-      canEdit = true;
-    } else {
-      const [permissions] = await pool.execute('SELECT * FROM custom_form_permissions WHERE form_id = ?', [form.id]);
-      const perms = permissions.length > 0 ? permissions : [{ target_type: 'all', target_value: 'all', permission: 'edit' }];
-      const hasEditPerm = perms.some(p => {
-        if (p.permission !== 'edit') return false;
-        if (p.target_type === 'all') return true;
-        if (p.target_type === 'user' && (p.target_value === user.username || p.target_value === user.departmentCode)) return true;
-        if (p.target_type === 'dept' && p.target_value === user.departmentCode) return true;
-        return false;
-      });
-      if (hasEditPerm) {
-        canEdit = true;
-      }
-    }
-
-    if (!canEdit) {
+    const { permission } = await loadFormAccess(form.id, user);
+    if (permission !== 'edit' || !ownsDepartment(user, submission)) {
       return res.status(403).json({ success: false, error: 'Bạn không có quyền chỉnh sửa bản ghi này.' });
     }
 
@@ -512,15 +512,13 @@ const updateFormSubmission = async (req, res, next) => {
 
     let subDate = submission_date || submission.submission_date;
     if (subDate instanceof Date) {
-      const y = subDate.getFullYear();
-      const m = String(subDate.getMonth() + 1).padStart(2, '0');
-      const d = String(subDate.getDate()).padStart(2, '0');
-      subDate = `${y}-${m}-${d}`;
+      subDate = todayInVietnam(subDate);
     }
 
+    const scope = submissionScope(user, 'custom_form_submissions');
     await pool.execute(
-      'UPDATE custom_form_submissions SET submission_date = ?, submission_data = ? WHERE id = ?',
-      [subDate, JSON.stringify(updatedData), submissionId]
+      `UPDATE custom_form_submissions SET submission_date = ?, submission_data = ? WHERE id = ? AND form_id = ?${scope.sql}`,
+      [subDate, JSON.stringify(updatedData), submissionId, form.id, ...scope.params]
     );
 
     res.json({
@@ -542,7 +540,7 @@ const getTrackerData = async (req, res, next) => {
   try {
     const { code } = req.params;
     const { date } = req.query;
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const targetDate = date || todayInVietnam();
 
     const [forms] = await pool.execute('SELECT * FROM custom_forms WHERE code = ?', [code]);
     if (forms.length === 0) {
@@ -550,6 +548,12 @@ const getTrackerData = async (req, res, next) => {
     }
 
     const form = forms[0];
+    const { permission } = await loadFormAccess(form.id, req.user);
+    if (permission === 'none') return res.status(403).json({ success: false, error: 'Không có quyền xem biểu mẫu này.' });
+    const department = trackerDepartment(req, res);
+    if (department === false) return;
+    const deptFilter = department ? ' AND r.department_code = ?' : '';
+    const reportParams = department ? [targetDate, department] : [targetDate];
     const trackerConfig = safeParse(form.tracker_config, { source: 'overtime_staff' });
     const source = trackerConfig.source || 'overtime_staff';
 
@@ -561,8 +565,8 @@ const getTrackerData = async (req, res, next) => {
         `SELECT r.id, r.department_code, u.department_name, r.doctor_name, r.nurse_name, r.overtime_staff, r.shift_time, r.room
          FROM reports r
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?`,
-        [targetDate]
+         WHERE r.report_date = ?${deptFilter}`,
+        reportParams
       );
 
       const overtimeList = [];
@@ -611,9 +615,9 @@ const getTrackerData = async (req, res, next) => {
          FROM transfer_cases t
          JOIN reports r ON t.report_id = r.id
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?
+         WHERE r.report_date = ?${deptFilter}
          ORDER BY t.id ASC`,
-        [targetDate]
+        reportParams
       );
 
       // 2. Surgery cases
@@ -622,9 +626,9 @@ const getTrackerData = async (req, res, next) => {
          FROM surgery_cases s
          JOIN reports r ON s.report_id = r.id
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?
+         WHERE r.report_date = ?${deptFilter}
          ORDER BY s.id ASC`,
-        [targetDate]
+        reportParams
       );
 
       // 3. Death cases
@@ -633,9 +637,9 @@ const getTrackerData = async (req, res, next) => {
          FROM death_cases d
          JOIN reports r ON d.report_id = r.id
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?
+         WHERE r.report_date = ?${deptFilter}
          ORDER BY d.id ASC`,
-        [targetDate]
+        reportParams
       );
 
       // 4. Critical cases
@@ -644,9 +648,9 @@ const getTrackerData = async (req, res, next) => {
          FROM critical_cases c
          JOIN reports r ON c.report_id = r.id
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?
+         WHERE r.report_date = ?${deptFilter}
          ORDER BY c.id ASC`,
-        [targetDate]
+        reportParams
       );
 
       const transferCases = transferRows.map(parseCaseImages);
@@ -688,8 +692,8 @@ const getTrackerData = async (req, res, next) => {
         `SELECT r.id, r.department_code, u.department_name, r.doctor_name, r.nurse_name, r.report_data, r.status
          FROM reports r
          LEFT JOIN users u ON r.department_code = u.department_code
-         WHERE r.report_date = ?`,
-        [targetDate]
+         WHERE r.report_date = ?${deptFilter}`,
+        reportParams
       );
 
       let totalKham = 0;
@@ -794,13 +798,14 @@ const getTrackerData = async (req, res, next) => {
     }
 
     // Default generic submissions
+    const scope = submissionScope(req.user);
     const [submissions] = await pool.execute(
       `SELECT s.*, u.department_name
        FROM custom_form_submissions s
        LEFT JOIN users u ON s.department_code = u.department_code
-       WHERE s.form_id = ? AND s.submission_date = ?
+       WHERE s.form_id = ? AND s.submission_date = ?${scope.sql}
        ORDER BY s.created_at DESC`,
-      [form.id, targetDate]
+      [form.id, targetDate, ...scope.params]
     );
 
     res.json({
@@ -823,8 +828,10 @@ const getTrackerData = async (req, res, next) => {
 // 9. Universal Live Data Tracker Feed (For any embedded tracker widgets)
 const getUniversalTrackerFeed = async (req, res, next) => {
   try {
-    const { source, date, department_code, form_code } = req.query;
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const { source, date, form_code } = req.query;
+    const department_code = trackerDepartment(req, res);
+    if (department_code === false) return;
+    const targetDate = date || todayInVietnam();
 
     // SOURCE A: OVERTIME STAFF
     if (source === 'overtime_staff' || source === 'tracker_overtime') {
@@ -964,6 +971,9 @@ const getUniversalTrackerFeed = async (req, res, next) => {
       }
 
       const form = forms[0];
+      const { permission } = await loadFormAccess(form.id, req.user);
+      if (permission === 'none') return res.status(403).json({ success: false, error: 'Không có quyền xem biểu mẫu này.' });
+      const scope = submissionScope(req.user);
       const [submissions] = await pool.execute(
         `SELECT s.*, 
                 CASE 
@@ -976,9 +986,9 @@ const getUniversalTrackerFeed = async (req, res, next) => {
          FROM custom_form_submissions s
          LEFT JOIN users u ON s.department_code = u.department_code
          LEFT JOIN system_users su ON (s.submitted_by_user = su.username OR s.submitted_by_user = su.full_name)
-         WHERE s.form_id = ? AND DATE(s.submission_date) = DATE(?)
+         WHERE s.form_id = ? AND DATE(s.submission_date) = DATE(?)${scope.sql}
          ORDER BY s.created_at DESC`,
-        [form.id, targetDate]
+        [form.id, targetDate, ...scope.params]
       );
 
       return res.json({

@@ -385,17 +385,9 @@ const HospitalPortalIntro = ({ onComplete }) => {
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      const hours = String(now.getHours()).padStart(2, '0');
-      const mins = String(now.getMinutes()).padStart(2, '0');
-      const secs = String(now.getSeconds()).padStart(2, '0');
-      setTimeStr(`${hours}:${mins}:${secs}`);
-
-      const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-      const dayName = days[now.getDay()];
-      const d = String(now.getDate()).padStart(2, '0');
-      const m = String(now.getMonth() + 1).padStart(2, '0');
-      const y = now.getFullYear();
-      setDateStr(`${dayName}, ${d}/${m}/${y}`);
+      const timeZone = 'Asia/Ho_Chi_Minh';
+      setTimeStr(now.toLocaleTimeString('vi-VN', { timeZone, hourCycle: 'h23' }));
+      setDateStr(now.toLocaleDateString('vi-VN', { timeZone, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }));
     };
 
     updateTime();
@@ -453,7 +445,7 @@ const HospitalPortalIntro = ({ onComplete }) => {
         icon: <FaSignInAlt style={{ color: '#F87171' }} /> 
       };
     }
-    const hour = new Date().getHours();
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
     if (hour >= 5 && hour < 11) {
       return { text: 'Chào Ca Trực Sáng • Chúc Một Ngày Bình An & Thuận Lợi', icon: <FaSun style={{ color: '#FBBF24' }} /> };
     } else if (hour >= 11 && hour < 14) {

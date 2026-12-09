@@ -1,3 +1,4 @@
+import { yesterdayInVietnam } from '../utils/vietnamDate';
 import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
@@ -157,9 +158,7 @@ const ReportPage = () => {
   const [loadingStaff, setLoadingStaff] = useState(false);
 
   // Get yesterday's date
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const formattedYesterday = yesterday.toISOString().split('T')[0];
+  const formattedYesterday = yesterdayInVietnam();
 
   const [headerData, setHeaderData] = useState({
     reportDate: formattedYesterday,

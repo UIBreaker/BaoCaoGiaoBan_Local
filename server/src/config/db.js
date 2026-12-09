@@ -1,6 +1,10 @@
 const mysql = require('mysql2/promise');
 const { poolOptions } = require('../../../lan-trial/config.cjs');
-const pool = mysql.createPool({ ...poolOptions(), waitForConnections: true, connectionLimit: 10 });
+const { boundedPool } = require('./boundedPool');
+const pool = boundedPool(mysql.createPool({
+  ...poolOptions(), waitForConnections: true, connectionLimit: 10, queueLimit: 50,
+  maxIdle: 10, idleTimeout: 60000, enableKeepAlive: true
+}));
 
 let schemaInitialized = false;
 

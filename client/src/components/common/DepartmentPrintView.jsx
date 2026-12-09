@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../../utils/vietnamDate';
 import pdfScriptUrl from 'html2pdf.js/dist/html2pdf.bundle.min.js?url';
 import React, { useState } from 'react';
 import { FaPrint, FaTimes, FaFilePdf, FaSpinner, FaDownload } from 'react-icons/fa';
@@ -27,14 +28,14 @@ const DepartmentPrintView = ({
   const safeCriticalCases = safeArr(criticalCases);
   const safeDeathCases = safeArr(deathCases);
 
-  const dateStr = reportDate || new Date().toISOString().slice(0, 10);
+  const dateStr = reportDate || todayInVietnam();
   const formattedDateVN = formatDateDDMMYYYY(dateStr);
   const dateObj = new Date(dateStr + 'T00:00:00');
   const dayName = isNaN(dateObj.getTime()) ? '' : dateObj.toLocaleDateString('vi-VN', { weekday: 'long' });
   const fullDateVN = isNaN(dateObj.getTime()) ? formattedDateVN
     : `${dayName.charAt(0).toUpperCase() + dayName.slice(1)}, ngày ${dateObj.getDate()} tháng ${dateObj.getMonth() + 1} năm ${dateObj.getFullYear()}`;
-  const now = new Date();
-  const printDateStr = `Bình Long, ngày ${now.getDate()} tháng ${now.getMonth() + 1} năm ${now.getFullYear()}`;
+  const [printYear, printMonth, printDay] = todayInVietnam().split('-').map(Number);
+  const printDateStr = `Bình Long, ngày ${printDay} tháng ${printMonth} năm ${printYear}`;
   const cleanDeptName = departmentName.replace(/Khoa\s*/gi, '').replace(/[^a-zA-Z0-9\u00C0-\u1EF9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
 
   const handlePrint = () => window.print();

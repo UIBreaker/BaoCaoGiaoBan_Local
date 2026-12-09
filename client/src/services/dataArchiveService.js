@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../utils/vietnamDate';
 import api from './api';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
@@ -76,7 +77,7 @@ export const dataArchiveService = {
         <td style="width: 50%; text-align: center;">
           <div style="font-size: 9.5pt; font-weight: bold; text-transform: uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
           <div style="font-size: 9.5pt; font-weight: bold; font-style: italic; text-decoration: underline;">Độc lập - Tự do - Hạnh phúc</div>
-          <div style="font-size: 8.5pt; font-style: italic; margin-top: 4px;">Bình Long, ngày ${new Date().getDate()} tháng ${new Date().getMonth() + 1} năm ${new Date().getFullYear()}</div>
+          <div style="font-size: 8.5pt; font-style: italic; margin-top: 4px;">Bình Long, ngày ${Number(todayInVietnam().slice(8, 10))} tháng ${Number(todayInVietnam().slice(5, 7))} năm ${todayInVietnam().slice(0, 4)}</div>
         </td>
       </tr>
     </table>

@@ -1,3 +1,4 @@
+import { shiftDate, todayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect } from 'react';
 import {
   FaChartLine,
@@ -91,7 +92,7 @@ const EmbeddedTrackerField = ({
   currentDate,
   currentUserDept
 }) => {
-  const [targetDate, setTargetDate] = useState(() => currentDate || new Date().toISOString().split('T')[0]);
+  const [targetDate, setTargetDate] = useState(() => currentDate || todayInVietnam());
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -176,13 +177,11 @@ const EmbeddedTrackerField = ({
   }, [field.type, field.trackerSource, field.dataScope, field.specificDept, field.linkedFormCode, targetDate]);
 
   const handleShiftDate = (days) => {
-    const d = new Date(targetDate);
-    d.setDate(d.getDate() + days);
-    setTargetDate(d.toISOString().split('T')[0]);
+    setTargetDate(shiftDate(targetDate, days));
   };
 
   const handleSetToday = () => {
-    setTargetDate(new Date().toISOString().split('T')[0]);
+    setTargetDate(todayInVietnam());
   };
 
   return (

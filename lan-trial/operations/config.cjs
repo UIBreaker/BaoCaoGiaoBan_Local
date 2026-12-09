@@ -2,8 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.resolve(__dirname, '..');
-const state = path.join(root, '.lan-trial');
+const { root, state, logs, backups } = require('./paths.cjs');
 const data = path.join(state, 'mysql-data');
 const configFile = path.join(state, 'config.json');
 const host = '127.0.0.1';
@@ -46,10 +45,10 @@ async function verify(connection) {
   const uuid = fs.readFileSync(path.join(data, 'auto.cnf'), 'utf8').match(/^server-uuid\s*=\s*([a-f0-9-]{36})\s*$/mi)?.[1];
   assert(uuid, 'Missing server UUID in trial datadir.');
   const [[server]] = await connection.query(
-    'SELECT @@server_uuid AS uuid, @@datadir AS directory, @@port AS port, @@bind_address AS address, DATABASE() AS db',
+    { sql: 'SELECT @@server_uuid AS uuid, @@datadir AS directory, @@port AS port, @@bind_address AS address, DATABASE() AS db', timeout: 2000 },
   );
   assert.equal(server.uuid, uuid, 'Wrong MySQL instance.');
-  assert.equal(fs.realpathSync(server.directory), fs.realpathSync(data), 'Wrong MySQL datadir.');
+  assert.equal(fs.realpathSync.native(server.directory), fs.realpathSync.native(data), 'Wrong MySQL datadir.');
   assert.equal(server.port, port);
   assert.equal(server.address, host);
   assert(server.db === null || server.db === database);
@@ -75,4 +74,4 @@ function poolOptions() {
   return verifiedPoolOptions;
 }
 
-module.exports = { root, state, data, configFile, host, port, database, webPort, rejectOverrides, readConfig, settings, verify, enableApp, poolOptions };
+module.exports = { root, state, logs, backups, data, configFile, host, port, database, webPort, rejectOverrides, readConfig, settings, verify, enableApp, poolOptions };

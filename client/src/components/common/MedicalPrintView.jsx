@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../../utils/vietnamDate';
 import pdfScriptUrl from 'html2pdf.js/dist/html2pdf.bundle.min.js?url';
 import React, { useState } from 'react';
 import { FaPrint, FaTimes, FaHospital, FaFilePdf, FaSpinner } from 'react-icons/fa';
@@ -69,8 +70,8 @@ const MedicalPrintView = ({ date, reports = [], onClose }) => {
   const dateObj = new Date(date + 'T00:00:00');
   const dayName = dateObj.toLocaleDateString('vi-VN', { weekday: 'long' });
   const formattedDateStr = `${dayName}, ngày ${dateObj.getDate()} tháng ${dateObj.getMonth() + 1} năm ${dateObj.getFullYear()}`;
-  const now = new Date();
-  const printDateStr = `Bình Long, ngày ${now.getDate()} tháng ${now.getMonth() + 1} năm ${now.getFullYear()}`;
+  const [printYear, printMonth, printDay] = todayInVietnam().split('-').map(Number);
+  const printDateStr = `Bình Long, ngày ${printDay} tháng ${printMonth} năm ${printYear}`;
 
   // Phân bổ 12 khoa thành 2 nhóm (6 khoa / trang) để ngắt trang hoàn hảo
   const deptsGroup1 = DEPARTMENT_ORDER.slice(0, 6);

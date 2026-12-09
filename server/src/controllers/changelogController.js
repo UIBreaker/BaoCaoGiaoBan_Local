@@ -252,7 +252,7 @@ exports.publishChangelog = async (req, res) => {
     const sectionsJson = JSON.stringify(Array.isArray(sections) ? sections : DEFAULT_V2_SECTIONS);
     const isMajorVal = is_major ? 1 : 0;
     const authorVal = author || 'Nguyễn Vũ Nhật Nam (Phòng KHNV)';
-    const releaseDateVal = release_date || new Date().toLocaleDateString('vi-VN', { month: '2-digit', year: 'numeric' });
+    const releaseDateVal = release_date || new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: '2-digit', year: 'numeric' });
 
     const [result] = await pool.query(`
       INSERT INTO system_changelogs (version, title, release_date, author, is_major, summary, sections_json)

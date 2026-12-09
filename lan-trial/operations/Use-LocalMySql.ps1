@@ -1,11 +1,11 @@
-param([Parameter(Mandatory=$true)][string] $Mysqld)
+﻿param([Parameter(Mandatory=$true)][string] $Mysqld)
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Mysqld).ProviderPath
 $version = & $executable --no-defaults --version
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '8\.4\.\d+.*MySQL Community Server') {
     throw 'Select mysqld.exe from MySQL Community 8.4.'
 }
-$state = Join-Path $PSScriptRoot '.lan-trial'
+$state = if ($env:GIAOBAN_DATA_DIR) { $env:GIAOBAN_DATA_DIR } else { 'C:\BaoCaoGiaoBan_Data' }
 $file = Join-Path $state 'config.json'
 $config = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops' -or

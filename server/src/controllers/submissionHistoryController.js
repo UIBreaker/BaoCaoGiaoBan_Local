@@ -1,3 +1,4 @@
+const { todayInVietnam } = require('../utils/vietnamDate');
 const pool = require('../config/db');
 const { promisify } = require('node:util');
 const decompressSnapshot = promisify(require('node:zlib').gunzip);
@@ -22,7 +23,7 @@ const CORE_12_DEPTS = [
 ];
 
 const isoTimestamp = (epoch) => epoch == null ? null : new Date(Number(epoch) * 1000).toISOString();
-const vietnamToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+const vietnamToday = todayInVietnam;
 const isDate = (date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
   && new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) === date;
 
@@ -266,7 +267,7 @@ const getCustomFormsHistory = async (req, res, next) => {
     );
 
     // Today's total count
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayInVietnam();
     const [todayCount] = await pool.execute(
       'SELECT COUNT(*) AS count FROM custom_form_submissions WHERE submission_date = ?',
       [today]

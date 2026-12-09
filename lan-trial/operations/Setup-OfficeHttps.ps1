@@ -1,54 +1,87 @@
-[CmdletBinding(DefaultParameterSetName='Dns')]
-param(
-    [Parameter(Mandatory=$true, ParameterSetName='Dns')][string] $DnsName,
-    [Parameter(Mandatory=$true, ParameterSetName='IPv4')][string] $LanIp
-)
+﻿[CmdletBinding()]
+param([string] $LanIp, [string] $DnsName, [string] $DataDirectory = $env:GIAOBAN_DATA_DIR, [switch] $Renew, [switch] $RotateCa)
 $ErrorActionPreference = 'Stop'
+if (!$DataDirectory) { $DataDirectory = 'C:\BaoCaoGiaoBan_Data' }
+$DataDirectory = [IO.Path]::GetFullPath($DataDirectory)
+if (!(Test-Path -LiteralPath (Join-Path $DataDirectory 'initialized'))) { throw 'Complete Setup first.' }
 $address = $null
-if ($PSCmdlet.ParameterSetName -eq 'IPv4') {
-    if (![Net.IPAddress]::TryParse($LanIp, [ref] $address) -or $address.AddressFamily -ne 'InterNetwork' -or
-        $address.ToString() -ne $LanIp -or $LanIp -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
-        throw 'Supply a private LAN IPv4 address.'
+if ($LanIp) {
+    if (![Net.IPAddress]::TryParse($LanIp, [ref] $address) -or $LanIp -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') { throw 'Supply a private LAN IPv4 address.' }
+    $name = $LanIp
+} else {
+    if ($DnsName -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+$') { throw 'Supply a LAN IPv4 address or internal DNS name.' }
+    $name = $DnsName.ToLowerInvariant()
+}
+$tls = Join-Path $DataDirectory 'office-tls'
+[void][IO.Directory]::CreateDirectory($tls)
+$lock = [IO.File]::Open((Join-Path $DataDirectory 'tls.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+function New-HexSecret {
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+}
+function Save-Bytes([string] $target, [byte[]] $bytes) {
+    $temp = $target + '.new'
+    [IO.File]::WriteAllBytes($temp, $bytes)
+    Move-Item -LiteralPath $temp -Destination $target -Force
+}
+$ca = $null; $rsa = $null; $leaf = $null; $unsigned = $null
+try {
+    $passFile = Join-Path $tls 'passphrase.txt'
+    $caFile = Join-Path $tls 'ca.pfx'
+    $publicCa = Join-Path $DataDirectory 'giao-ban-lan-ca.cer'
+    $pass = if (Test-Path -LiteralPath $passFile) { [IO.File]::ReadAllText($passFile).Trim() } else { New-HexSecret }
+    if (!$RotateCa -and (Test-Path -LiteralPath (Join-Path $tls 'server.pfx')) -and
+        (Test-Path -LiteralPath (Join-Path $tls 'hostname.txt')) -and [IO.File]::ReadAllText((Join-Path $tls 'hostname.txt')).Trim() -eq $name) {
+        $existing = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $tls 'server.pfx'), $pass)
+        try { if ($existing.NotAfter -gt (Get-Date).AddDays(14) -and (Test-Path -LiteralPath $caFile)) { return } }
+        finally { $existing.Dispose() }
     }
-    $commonName = $LanIp
-} else {
-    if ($DnsName -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$' -or
-        $DnsName -match '^\d+\.\d+\.\d+\.\d+$') { throw 'Supply an internal DNS hostname.' }
-    $commonName = $DnsName.ToLowerInvariant()
+    if ((Test-Path -LiteralPath $publicCa) -and !(Test-Path -LiteralPath $caFile) -and !$RotateCa) {
+        throw 'Legacy CA has no exportable signing key. Preserve the old data; use -RotateCa explicitly and redistribute the new public CA before enabling scheduled backups.'
+    }
+    if (!(Test-Path -LiteralPath $caFile) -or $RotateCa) {
+        $rootKey = [Security.Cryptography.RSACng]::new(3072)
+        try {
+            $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Giao Ban LAN CA', $rootKey, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($true, $true, 0, $true))
+            $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new([Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyCertSign -bor [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::CrlSign, $true))
+            $ca = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddYears(5))
+            Save-Bytes $caFile ($ca.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $pass))
+            Save-Bytes $publicCa ($ca.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+            [IO.File]::WriteAllText($passFile, $pass)
+        } finally { $rootKey.Dispose() }
+    } else {
+        $flags = [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet -bor [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+        $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new($caFile, $pass, $flags)
+    }
+    if (!$ca.HasPrivateKey -or $ca.NotAfter -le (Get-Date).AddDays(14)) { throw 'CA key is unavailable or expiring; renew the CA and distribute public trust.' }
+    $rsa = [Security.Cryptography.RSACng]::new(3072)
+    $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$name", $rsa, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false, $false, 0, $true))
+    $usage = [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature -bor [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::KeyEncipherment
+    $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new($usage, $true))
+    $oids = [Security.Cryptography.OidCollection]::new(); [void]$oids.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.1'))
+    $request.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($oids, $true))
+    $san = [Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+    if ($address) { $san.AddIpAddress($address) } else { $san.AddDnsName($name) }
+    $san.AddDnsName('giaoban-ttytbinhlong.local'); $san.AddDnsName('giaoban.ttytbinhlong.internal')
+    $request.CertificateExtensions.Add($san.Build())
+    $serial = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($serial)
+    $expiry = [DateTimeOffset]::Now.AddDays(365)
+    if ($expiry -gt $ca.NotAfter) { $expiry = [DateTimeOffset]$ca.NotAfter }
+    $unsigned = $request.Create($ca, [DateTimeOffset]::Now.AddDays(-1), $expiry, $serial)
+    $leaf = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey($unsigned, $rsa)
+    Save-Bytes (Join-Path $tls 'server.pfx') ($leaf.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $pass))
+    [IO.File]::WriteAllText((Join-Path $tls 'hostname.txt'), $name)
+    # A profile is derived exclusively from this public CA; no Windows user certificate store is required.
+    $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($publicCa))
+    $id = [guid]::NewGuid().ToString()
+    $profile = "<?xml version=`"1.0`" encoding=`"UTF-8`"?><plist version=`"1.0`"><dict><key>PayloadType</key><string>Configuration</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>vn.giaoban.lan</string><key>PayloadUUID</key><string>$id</string><key>PayloadContent</key><array><dict><key>PayloadType</key><string>com.apple.security.root</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>vn.giaoban.lan.root</string><key>PayloadUUID</key><string>$([guid]::NewGuid())</string><key>PayloadContent</key><data>$base64</data></dict></array></dict></plist>"
+    [IO.File]::WriteAllText((Join-Path $DataDirectory 'giao-ban-lan.mobileconfig'), $profile, [Text.UTF8Encoding]::new($false))
+    Write-Output "HTTPS ready for $name; public CA: $publicCa"
+} finally {
+    if ($unsigned) { $unsigned.Dispose() }; if ($leaf) { $leaf.Dispose() }; if ($rsa) { $rsa.Dispose() }; if ($ca) { $ca.Dispose() }
+    $lock.Dispose()
 }
-$state = Join-Path $PSScriptRoot '.lan-trial'
-if (!(Test-Path (Join-Path $state 'initialized'))) { throw 'Copy and configure the operations instance first.' }
-$tls = Join-Path $state 'office-tls'
-New-Item -ItemType Directory -Path $tls -ErrorAction Stop | Out-Null
-$id = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-& icacls.exe $tls '/inheritance:r' '/grant:r' ('*'+$id+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the TLS directory.' }
-$certParams = @{
-    KeyAlgorithm = 'RSA'; KeyLength = 3072; HashAlgorithm = 'SHA256'; CertStoreLocation = 'Cert:\CurrentUser\My'
-}
-$rootParams = @{
-    Type = 'Custom'; Subject = "CN=Giao Ban LAN CA $commonName"; KeyUsage = @('CertSign','CRLSign')
-    KeyExportPolicy = 'NonExportable'; TextExtension = @('2.5.29.19={critical}{text}ca=1&pathlength=0'); NotAfter = (Get-Date).AddYears(5)
-}
-$root = New-SelfSignedCertificate @certParams @rootParams
-$serverParams = @{
-    Type = 'SSLServerAuthentication'; Subject = "CN=$commonName"; Signer = $root
-    KeyExportPolicy = 'Exportable'; NotAfter = (Get-Date).AddDays(365)
-}
-if ($null -ne $address) {
-    $serverParams.TextExtension = @("2.5.29.17={text}IPAddress=$commonName&DNS=giaoban.ttytbinhlong.internal&DNS=giaoban-ttytbinhlong.local")
-} else {
-    $serverParams.DnsName = $commonName
-}
-$server = New-SelfSignedCertificate @certParams @serverParams
-$bytes = New-Object byte[] 32
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-$passphrase = [BitConverter]::ToString($bytes).Replace('-', '')
-$secure = ConvertTo-SecureString -String $passphrase -AsPlainText -Force
-Export-PfxCertificate -Cert $server -FilePath (Join-Path $tls 'server.pfx') -Password $secure | Out-Null
-$publicCa = Join-Path $PSScriptRoot 'giao-ban-lan-ca.cer'
-Export-Certificate -Cert $root -FilePath $publicCa | Out-Null
-[IO.File]::WriteAllText((Join-Path $tls 'hostname.txt'), $commonName)
-[IO.File]::WriteAllText((Join-Path $tls 'passphrase.txt'), $passphrase)
-Write-Output "HTTPS certificate prepared for $commonName. Distribute only $publicCa to approved devices."

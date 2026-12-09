@@ -389,7 +389,7 @@ const getReportsByDate = async (req, res, next) => {
 };
 
 const deleteReport = async (req, res, next) => {
-  const connection = await pool.getConnection();
+  let connection;
   try {
     const { departmentCode, date } = req.params;
 
@@ -397,6 +397,7 @@ const deleteReport = async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
+    connection = await pool.getConnection();
     await connection.beginTransaction();
 
     // 1. Tìm các report ID tương ứng
@@ -434,20 +435,12 @@ const deleteReport = async (req, res, next) => {
 
     await connection.commit();
 
-    // 4. Thu hồi dung lượng đĩa và làm mới chỉ số InnoDB
-    try {
-      await pool.query('OPTIMIZE TABLE death_cases, transfer_cases, critical_cases, surgery_cases, reports');
-      await pool.query('ANALYZE TABLE death_cases, transfer_cases, critical_cases, surgery_cases, reports, users, staff_members');
-    } catch (optErr) {
-      // Bỏ qua lỗi optimize nếu môi trường cloud hạn chế
-    }
-
-    res.json({ success: true, message: 'Báo cáo và toàn bộ dữ liệu lâm sàng liên quan đã được xóa và giải phóng dung lượng thành công!' });
+    res.json({ success: true, message: 'Báo cáo và toàn bộ dữ liệu lâm sàng liên quan đã được xóa thành công!' });
   } catch (error) {
-    await connection.rollback();
+    if (connection) await connection.rollback();
     next(error);
   } finally {
-    connection.release();
+    connection?.release();
   }
 };
 

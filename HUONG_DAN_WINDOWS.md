@@ -1,215 +1,157 @@
-<p align="center">
-  <img src="client/public/logo.png" alt="Logo Trung tâm Y tế Khu vực Bình Long" width="88">
-</p>
+# Vận hành Giao ban Windows LAN 24/7
 
-<h1 align="center">Báo cáo giao ban Bình Long</h1>
+Node.js phục vụ HTTPS trực tiếp tại **https://giaoban-ttytbinhlong.local/**, không dùng Nginx. Một watchdog giám sát MySQL và web riêng; Windows Task Scheduler chạy watchdog bằng **SYSTEM / AtStartup**, không cần đăng nhập Windows.
 
-<p align="center">
-  Trung tâm Y tế Khu vực Bình Long<br>
-  <strong>Bản cài nội bộ trên Windows</strong>
-</p>
+## 1. Chuẩn bị và cài đặt
 
-<p align="center">
-  <a href="#cài-đặt">Cài đặt</a> ·
-  <a href="#sử-dụng">Sử dụng</a> ·
-  <a href="#sao-lưu-và-khôi-phục">Sao lưu</a> ·
-  <a href="#xử-lý-sự-cố">Xử lý sự cố</a>
-</p>
+Yêu cầu: Windows 64-bit, PowerShell 5.1/.NET Framework 4.8, Node.js 24, MySQL Community 8.4 và Visual C++ runtime phù hợp. Máy chủ cần IP LAN ổn định, tắt sleep/hibernate và được cấp nguồn liên tục. Internet chỉ cần khi chuẩn bị các gói còn thiếu; có thể chuyển bộ cài, `node_modules` và bản build qua phương tiện nội bộ.
 
----
-
-Các khoa nộp báo cáo trực theo ngày. Phòng Kế hoạch Nghiệp vụ (KHNV) theo dõi tiến độ nộp, tổng hợp số liệu và trình chiếu giao ban. Một máy Windows chạy ứng dụng và lưu dữ liệu. Máy tính, điện thoại của các khoa truy cập qua trình duyệt trong cùng mạng nội bộ (LAN).
-
-## Cài đặt
-
-**Yêu cầu** — Windows 64-bit, mạng nội bộ và Internet trong lần đầu để tải các gói cài đặt còn thiếu.
-
-1. **Giải nén** toàn bộ mã nguồn trên máy chủ. Kết nối máy vào Wi-Fi hoặc Ethernet mà các khoa sẽ dùng.
-2. **Cài đặt** bằng cách bấm đúp `Khởi động.cmd`, nhập **1** rồi nhấn Enter. Nếu Windows hỏi quyền cài Microsoft Visual C++ cho MySQL, xác nhận để tiếp tục. Chờ thông báo **Setup thành công** hoặc **Máy này đã Setup Giao ban**.
-3. **Khởi động** bằng cách quay lại menu, nhập **2** rồi nhấn Enter. Chọn đúng mạng nếu có nhiều lựa chọn. Chọn **Yes** nếu Windows hỏi quyền mở cổng TCP 3019 cho thiết bị cùng mạng.
-4. **Mở trang** khi thấy **Web HTTPS đã sẵn sàng**. Gửi địa chỉ hiển thị cho các khoa, ví dụ `https://192.168.1.9:3019/`. Dịch vụ tiếp tục chạy nền sau khi đóng cửa sổ khởi động.
-
-Mục **[2]** hiện IP và địa chỉ MAC của mạng đã chọn để tra cứu khi cần. Tên `.local` được phát lại theo IP hiện tại mỗi khi khởi động dịch vụ.
-
-### Tên Giao ban dễ nhớ trong LAN
-
-Chọn **[2] Chạy Báo Cáo Giao Ban** để mở **https://giaoban-ttytbinhlong.local/**. Máy chủ phát tên bằng mDNS trên card Wi-Fi hoặc Ethernet đã chọn. Thiết bị cùng mạng có hỗ trợ mDNS có thể tự tìm IP của máy chủ mà không cấu hình DNS trên router. Máy chủ cần duy trì cùng card mạng và IP trong phiên chạy; sau khi đổi mạng hoặc IP, tắt dịch vụ và chọn [2] để phát lại địa chỉ mới.
-
-Màn hình [2] hiển thị bốn bước ngắn, loại kết nối **Wi-Fi/Ethernet**, tên mạng nếu Windows đọc được và IP hiện tại. Loại kết nối lấy từ loại card mạng thực tế, kể cả khi card đã đổi tên. Nếu có nhiều mạng nội bộ đang kết nối, chọn mạng mà các khoa dùng. Khi sẵn sàng, màn hình hiện link Giao ban và link IP dự phòng; chi tiết kỹ thuật lưu trong nhật ký, mở bằng **Xem nhật ký** ở logo cạnh đồng hồ.
-
-Lần đầu Windows hỏi quyền mở HTTPS TCP 443/3019 và mDNS UDP 5353 cho chương trình Node.js trên mạng nội bộ. Với bản cài đã có từ trước, [2] bổ sung thư viện mDNS nếu thiếu, cần Internet trong lượt cập nhật này. Sau khi chuẩn bị đủ thư viện, các lượt chạy dùng LAN.
-
-Chỉ chạy một máy chủ Giao ban với tên này trong cùng mạng. Nếu phát hiện trùng tên, chương trình dừng và báo lỗi. Dùng biểu tượng Giao ban để tắt dịch vụ đúng cách, máy chủ gửi thông báo thu hồi tên mDNS.
-
-HTTPS dùng CA nội bộ của máy chủ. Điện thoại và máy tính cần tin cậy CA theo hướng dẫn bên dưới để tránh cảnh báo chứng chỉ. Nếu Wi-Fi chặn multicast, các máy ở VLAN khác hoặc thiết bị không hỗ trợ mDNS, dùng link IP cổng 3019 được hiển thị trong terminal. Việc thử trên chính máy chủ xác nhận phát tên và mở trang; khả năng truy cập từ điện thoại thực tế cần kiểm tra trên thiết bị đó.
-
-### Cập nhật mã nguồn trên máy đã có dữ liệu
-
-1. Chọn **[3] Sao lưu dữ liệu**, rồi **Tắt dịch vụ** từ logo cạnh đồng hồ trước khi cập nhật.
-2. Tải mã nguồn mới và chép đè vào thư mục dự án cũ. Giữ nguyên `build/` và `.lan-trial/`.
-3. Chọn **[1] Setup dự án**. Setup so sánh nội dung tệp, cập nhật giao diện/API và dựng lại giao diện khi mã có thay đổi; giữ nguyên cấu hình DB, dữ liệu và CA. Nếu thư viện không đổi và đã đủ, bước dựng giao diện dùng thư viện sẵn có.
-4. Chờ Setup thành công, chọn **[2]** rồi tải lại trang trên các máy khoa. Nếu cập nhật bị gián đoạn, chạy lại **[1]** để hoàn tất trước khi chọn [2].
-
-### Quên mật khẩu qua SĐT Zalo
-
-Tại trang đăng nhập, chọn **Quên mật khẩu**, nhập tên đăng nhập và SĐT Zalo rồi gửi yêu cầu. Số di động Việt Nam gồm 10 chữ số; có thể nhập đầu số +84 và khoảng trắng. Số này được lưu riêng theo yêu cầu cấp lại, giữ nguyên số điện thoại trong hồ sơ tài khoản.
-
-Admin mở **Quản lý tài khoản → Yêu cầu cấp lại mật khẩu**, xem tài khoản cùng cột **Liên hệ Zalo** và bấm **Sao chép** để tìm, trao đổi trực tiếp trên Zalo. Nếu trình duyệt chặn clipboard, ô số sẽ được chọn sẵn để nhấn Ctrl+C. Yêu cầu cũ chưa có số vẫn được hiển thị. Khi mật khẩu được cấp lại hoặc đổi thành công, yêu cầu cùng số liên hệ được xóa khỏi mục chờ xử lý.
-
-### Đăng nhập lần đầu
-
-Bản cài mới tạo kho báo cáo trống, 12 tài khoản khoa và tài khoản quản trị **`Khnv`**. Lấy thông tin đăng nhập ban đầu tại `build\restore-ops\.lan-trial\ops-logins.json` trên máy chủ. Chỉ gửi cho mỗi khoa thông tin của tài khoản được cấp.
-
-### Mở từ thiết bị của khoa
-
-Để trình duyệt tin cậy HTTPS, dùng chứng chỉ công khai lấy từ **máy chủ Giao ban** qua kênh nội bộ do IT quản lý.
-
-| Thiết bị | Tệp trong `build/restore-ops/` | Cách dùng |
-| --- | --- | --- |
-| Máy chủ Windows | `giao-ban-lan-ca.cer` | Xác nhận tin cậy nếu Windows hỏi lúc khởi động lần đầu. |
-| Máy Windows khác | `giao-ban-lan-ca.cer` | Nhờ IT cài vào kho **Trusted Root Certification Authorities**. |
-| Android | `giao-ban-lan-ca.cer` | Cài dưới dạng chứng chỉ CA trong phần cài đặt bảo mật của thiết bị. |
-| iPhone | `giao-ban-lan.mobileconfig` | Cài hồ sơ, sau đó bật tin cậy hoàn toàn cho CA Giao ban trong **Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận**. |
-
-Sau khi cài chứng chỉ, mở địa chỉ HTTPS mà máy chủ hiển thị. Nếu IP máy chủ đổi, chọn **[2] Chạy Báo Cáo Giao Ban** và gửi địa chỉ mới. Các thiết bị đã tin cậy CA của máy chủ này tiếp tục dùng chứng chỉ đã cài.
-
-**Chứng chỉ Android/iPhone:** có thể mở trực tiếp `http://<IP-LAN>:3020/` để tải CA công khai hoặc hồ sơ iPhone và xem hướng dẫn cài. Màn hình [2] không còn tạo hay hiển thị QR chứng chỉ. Báo cáo tiếp tục dùng HTTPS `.local`; trang HTTP này chỉ phục vụ tệp chứng chỉ công khai trong LAN.
-
-**Cài nhanh trên máy Windows của khoa:** chạy **[2]** trên máy chủ, chép riêng `Cai chung chi Giao ban.cmd` trong bộ chứng chỉ sang máy khoa rồi bấm đúp. Tệp đã chứa CA công khai của máy chủ, không cần cài dự án trên máy khoa. Windows có thể hỏi xác nhận cài CA. Trình cài báo nếu đã cài và tự mở trang sau khi xác minh HTTPS. CA được cài cho tài khoản Windows đang sử dụng.
-
-Mục **[2]** xuất thư mục `build/restore-ops/chung-chi-thiet-bi-<mã CA>/` để IT cài trước cho thiết bị. Thư mục có chứng chỉ CA công khai `.cer`, hồ sơ iPhone `.mobileconfig` và `HUONG-DAN-IT.txt` kèm SHA-256. Lấy bộ này từ đúng máy chủ thực tế ở cơ quan. IT có thể cài CA một lần cho Windows/Android/iPhone, hoặc phân phối qua Group Policy và MDM khi đã có các hệ thống đó. Trên Android có hồ sơ công việc, cần kiểm tra trình duyệt thuộc phạm vi nhận CA.
-
-### Dừng hoặc mở lại
-
-- **Mở trang** bằng cách bấm đúp biểu tượng Giao ban cạnh đồng hồ Windows hoặc trong mục **^**.
-- **Dừng dịch vụ** bằng cách bấm chuột phải vào biểu tượng, chọn **Tắt dịch vụ** rồi xác nhận.
-- **Chạy lại** bằng cách chọn **[2] Chạy Báo Cáo Giao Ban** trong `Khởi động.cmd`.
-- Khi dừng, web đóng cả hai cổng HTTPS và cho các kết nối còn mở tối đa 5 giây để kết thúc. Nếu chọn [2] ngay sau khi tắt, trình chạy sẽ đợi web cũ đóng cổng trước khi khởi động lại.
-
-Logo Giao ban cạnh đồng hồ có màu khi dịch vụ chạy, chuyển đen trắng khi đang tắt hoặc đã dừng. Nhấp phải logo để mở trang, tắt dịch vụ, mở bộ chứng chỉ hoặc xem nhật ký khởi động. Sau khi cập nhật mã nguồn, chọn [2] để tự nạp lại biểu tượng cũ của đúng thư mục dự án.
-
-Terminal hiển thị tiến độ theo bước, vòng chờ và thời gian thực. Địa chỉ truy cập được giữ trên màn hình; thông tin kỹ thuật chuyển vào `build/restore-ops/.lan-trial/launcher-ui.log`. Chi tiết cài thư viện nằm trong `build/restore-ops/setup-tools.log`. Khi lỗi, terminal vẫn nêu bước đang thực hiện và thông báo lỗi.
-
-## Sử dụng
-
-### Tài khoản khoa
-
-1. Đăng nhập và chọn đúng ngày trực.
-2. Điền số liệu theo biểu mẫu của khoa. Thêm ca chuyển viện, phẫu thuật, ca nặng, tử vong và ảnh minh họa khi có mục tương ứng.
-3. Kiểm tra số liệu, bấm **Nộp báo cáo giao ban ngay** rồi chọn **Đồng ý & Nộp báo cáo**. Có thể xem lại hoặc xuất PDF từ màn hình báo cáo.
-
-### Tài khoản KHNV
-
-1. Chọn ngày giao ban và kiểm tra khoa nào đã nộp.
-2. Mở **Trình chiếu giao ban** để trình bày các báo cáo đã nộp của ngày đã chọn.
-3. Dùng **Số liệu thống kê** để xem số liệu theo kỳ, **Lịch sử nộp báo cáo** để tra cứu và **Tổng hợp dữ liệu** để xem kho lưu trữ. Trang quản trị cũng hỗ trợ khóa sổ và quản lý tài khoản, nhân sự, biểu mẫu.
-
-## Sao lưu và khôi phục
-
-### Sao lưu toàn bộ dữ liệu
-
-1. Mở `Khởi động.cmd`, chọn **[3] Sao lưu dữ liệu** và chọn nơi lưu tệp `.giaoban` bên ngoài `build\restore-ops`.
-2. Đặt mật khẩu từ 12 đến 256 ký tự. Nếu dịch vụ đang chạy, xác nhận dừng để MySQL ghi xong dữ liệu trước khi sao lưu.
-3. Chờ thông báo **Đã tạo bản sao lưu**. Chọn **[2] Chạy Báo Cáo Giao Ban** để mở lại dịch vụ. Giữ tệp và mật khẩu ở hai nơi riêng.
-
-### Nhập bản sao lưu trên máy đích
-
-1. Mở `Khởi động.cmd` và chọn **[1] Setup dự án** trên máy đích. Hai máy cần dùng cùng phiên bản MySQL.
-2. Chọn **[4] Nhập bản sao lưu**, chọn tệp `.giaoban` và nhập mật khẩu.
-3. Gõ **C** để xác nhận. Thao tác dừng dịch vụ và **thay toàn bộ dữ liệu đang dùng** bằng bản sao lưu sau khi kiểm tra MySQL. Dữ liệu cũ được giữ tại `build\restore-ops\.lan-trial-before-restore-*`.
-4. Chọn **[2] Chạy Báo Cáo Giao Ban**, đăng nhập bằng tài khoản của bản sao lưu rồi mở thử báo cáo và ảnh của một ngày đã nộp.
-
-| Phạm vi | Định dạng | Nơi nhập |
-| --- | --- | --- |
-| Toàn bộ tài khoản, báo cáo và ảnh trong MySQL | `.giaoban` có mã hóa | **[4] Nhập bản sao lưu** trong `Khởi động.cmd` |
-| Báo cáo của một ngày | `.zip` | **Tổng hợp dữ liệu → Nạp báo cáo** trên bản cổng 3019 |
-
-Giữ dữ liệu bệnh nhân, tệp sao lưu và thông tin đăng nhập trong kênh lưu trữ nội bộ được phép. GitHub chỉ dùng để lưu mã nguồn.
-
-## Xử lý sự cố
-
-| Hiện tượng | Kiểm tra |
-| --- | --- |
-| Setup báo thiếu thư viện hoặc MySQL | Kiểm tra Internet và bước báo lỗi, sau đó chọn lại **[1] Setup dự án**. |
-| Máy chủ mở được, máy khoa không mở được | Kiểm tra IP hiện tại, mạng Wi-Fi/Ethernet đã chọn và cổng TCP 3019. Nhờ IT kiểm tra tường lửa, VLAN hoặc chế độ cách ly thiết bị trên Wi-Fi nếu cần. |
-| Trình duyệt báo lỗi chứng chỉ | Dùng đúng địa chỉ HTTPS đang hiển thị và cài chứng chỉ công khai của máy chủ theo hướng dẫn ở trên. |
-| Không thấy báo cáo trên trình chiếu | Kiểm tra ngày đã chọn và trạng thái **Đã nộp** của báo cáo. |
-| Dịch vụ chưa mở được | Xem `mysql.log`, `launcher-web.log` và `launcher-errors.log` trong `build\restore-ops\.lan-trial`. |
-
-## Dành cho người phát triển
-
-Express phục vụ giao diện React đã build bằng Vite và API trên cùng địa chỉ. Báo cáo, tài khoản và ảnh đính kèm được lưu trong MySQL trên máy chủ.
-
-| Thành phần | Bản cài Windows |
-| --- | --- |
-| Giao diện và API | React, Vite, Node.js 24, Express · HTTPS cổng `3019` |
-| Cơ sở dữ liệu | MySQL Community 8.4.13 · `127.0.0.1:33319` |
-
-| Thư mục | Nội dung |
-| --- | --- |
-| [`client/`](client/) | Giao diện đăng nhập, nhập báo cáo, quản trị và trình chiếu. |
-| [`server/`](server/) | API, xác thực, truy vấn dữ liệu và xử lý báo cáo. |
-| [`database/`](database/) | Schema MySQL ban đầu. |
-| [`lan-trial/`](lan-trial/) | Script chạy LAN, SQL bổ sung, dữ liệu mẫu và kiểm thử. |
-| [`lan-trial/operations/`](lan-trial/operations/) | Cấu hình và trình chạy của bản cài Windows cổng 3019. |
-| `build/restore-ops/` | Bản chạy và dữ liệu cổng 3019 do Setup chuẩn bị trên máy. |
-
-<details>
-<summary>Chạy bản thử HTTP cổng 3017 với dữ liệu mô phỏng</summary>
-
-Bản thử dùng thư mục `.lan-trial` ở gốc dự án và MySQL riêng tại `127.0.0.1:33317`. Cài Node.js 24 và giải nén gói MySQL Community 8.4.13 cho Windows vào `.lan-trial\mysql-8.4.13-winx64`. Mở PowerShell tại thư mục gốc.
+Mở **PowerShell bằng Run as Administrator** tại thư mục repository. Chuẩn bị thư viện và giao diện:
 
 ```powershell
 npm.cmd ci --ignore-scripts
 npm.cmd --prefix client ci --ignore-scripts
 npm.cmd run build
-
-# Khởi tạo một lần với MySQL dành riêng cho bản thử.
-$mysqld = Join-Path $PWD '.lan-trial\mysql-8.4.13-winx64\bin\mysqld.exe'
-node .\lan-trial\run.cjs init $mysqld
-
-Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias, IPAddress
-$lanIp = '192.168.1.9' # Đổi thành IPv4 thực tế của máy.
-npm.cmd start -- $lanIp
 ```
 
-Giữ cửa sổ chạy dịch vụ mở và vào `http://192.168.1.9:3017/` theo IP thực tế. Xem ngày mẫu và mật khẩu của `lan.noi`, `lan.nhi` và `lan.khnv` trong `.lan-trial\test-accounts.json`. Ngày mẫu có báo cáo nháp của Khoa Nội và báo cáo đã nộp của Khoa Nhi.
-
-Mở PowerShell thứ hai tại thư mục gốc để kiểm tra, bổ sung dữ liệu mẫu còn thiếu hoặc dừng dịch vụ.
+Cài dịch vụ, thay đường dẫn MySQL và IP bằng giá trị thực tế:
 
 ```powershell
-node .\lan-trial\run.cjs check
-node .\lan-trial\run.cjs seed
-node .\lan-trial\run.cjs stop
+.\lan-trial\operations\Install-WindowsService.ps1 `
+  -ApplicationDirectory $PWD.Path `
+  -DataDirectory 'C:\BaoCaoGiaoBan_Data' `
+  -Mysqld 'C:\Installers\mysql-8.4.13-winx64\bin\mysqld.exe' `
+  -LanIp '192.168.1.9'
 ```
 
-Để chuyển bản thử sang máy khác, dừng dịch vụ rồi sao chép cả thư mục `.lan-trial` qua nơi lưu trữ riêng. Trên máy mới, cài Node.js 24, giải nén mã nguồn vào thư mục chưa có dữ liệu thử rồi chạy lệnh sau và chọn thư mục sao lưu.
+Installer tạo DB trống nếu chưa có dữ liệu, sao chép Node/MySQL vào thư mục dữ liệu, tạo CA/key có thể phục hồi, mở firewall trên card LAN đã chọn và đăng ký/bật tác vụ **`BaoCaoGiaoBan-24x7`**. Mật khẩu ban đầu nằm trong `C:\BaoCaoGiaoBan_Data\ops-logins.json`; chỉ cấp đúng tài khoản cho từng khoa.
+
+`GIAOBAN_DATA_DIR` hoặc `-DataDirectory` cho phép chọn thư mục khác. **Dùng đường dẫn ASCII ngắn, trên ổ cục bộ, ngoài repo/build**, ví dụ `D:\GiaoBan_Data`; không dùng thư mục tên có dấu cho datadir MySQL Windows. Các tác vụ ghi nhớ đường dẫn được truyền khi cài; đổi biến môi trường tương tác không tự thay đường dẫn của tác vụ đã cài. Đích backup có thể dùng Unicode/UNC.
+
+Kiểm tra trước mà không cài tác vụ:
 
 ```powershell
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\lan-trial\launch.ps1
+.\lan-trial\operations\Install-WindowsService.ps1 -DataDirectory 'C:\BaoCaoGiaoBan_Data' -PlanOnly
 ```
 
-</details>
+### Chuyển từ bản Windows cũ trong `build/restore-ops`
 
-<details>
-<summary>Kiểm thử bản 3017 bằng Playwright</summary>
+1. Tắt đúng dịch vụ cũ bằng menu/biểu tượng của bản cũ, giữ nguyên thư mục cũ.
+2. Chạy installer mới từ repository đã cập nhật. Nó nhận diện dữ liệu cũ cổng 33319, **sao chép** sang thư mục dữ liệu mới; không lấy DB thử cổng 33317 và không xóa bản cũ.
+3. Nếu báo **Legacy CA has no exportable signing key**, CA cũ được tạo với khóa không xuất được. Giữ bản cũ và phối hợp IT phân phối CA mới; chạy lại installer với `-RotateLegacyCa` để xác nhận thay CA. Không dùng cờ này nếu chỉ đang cập nhật thông thường.
+4. Mở báo cáo, ảnh và kiểm tra tài khoản trên bản mới. Sau khi đã có backup mới và restore thử đạt, IT mới lưu trữ/thu hồi bản dữ liệu cũ.
 
-Chạy khi bản thử 3017 đang mở. Dùng một ngày thử khác ngày mẫu và chưa có báo cáo cần giữ. Thay địa chỉ IP và ngày trong ví dụ dưới đây bằng thông tin của máy thử.
+Không chép `mysql-data` khi MySQL đang chạy.
+
+## 2. Dữ liệu, HTTPS và truy cập
+
+Tất cả dữ liệu bền vững nằm dưới thư mục dữ liệu:
+
+```text
+C:\BaoCaoGiaoBan_Data\
+  mysql-data\                 DB, báo cáo, ảnh và nhật ký nghiệp vụ
+  config.json                 thông tin kết nối/JWT sinh tự động
+  office-tls\                 ca.pfx, server.pfx, passphrase.txt, hostname.txt
+  giao-ban-lan-ca.cer          CA công khai để phân phối
+  giao-ban-lan.mobileconfig    hồ sơ CA iPhone
+  logs\                       log xoay vòng
+  backups\                    đích sao lưu mặc định
+  tools\                      Node/MySQL dùng bởi SYSTEM
+  service.json                card/IP LAN đã chọn
+  backup-status.json          kết quả backup gần nhất
+```
+
+Thư mục được giới hạn ACL cho tài khoản cài đặt, SYSTEM và Administrators. **Không chia sẻ toàn bộ thư mục này cho khoa**: PFX, passphrase, config và backup có dữ liệu nhạy cảm. Chỉ phân phối `.cer`, hồ sơ `.mobileconfig` hoặc bộ cài CA công khai qua kênh IT xác minh.
+
+CA không phụ thuộc kho chứng chỉ riêng của người cài. Watchdog chọn IP theo card đã cấu hình khi khởi động web. Web kiểm tra chứng chỉ mỗi 24 giờ, gia hạn khi còn dưới 14 ngày và nạp lại TLS mà không ngắt dịch vụ. Khi CA hết hạn cần thay CA và phân phối lại niềm tin. Giữ IP bằng DHCP reservation; nếu đổi IP khi web đang chạy, khởi động lại dịch vụ có kiểm soát. mDNS chỉ hoạt động giữa các thiết bị/VLAN cho phép multicast; URL IP cổng 3019 là dự phòng.
+
+`git pull`, `npm run build` và cập nhật source không có đường dẫn ghi/xóa datadir hoặc khóa HTTPS. **Không đặt thư mục dữ liệu bên trong repo/build.** Cập nhật backend cần cửa sổ bảo trì: dừng watchdog, cập nhật/build, chạy lại installer nếu đổi vị trí code/cấu hình, rồi bật tác vụ.
+
+## 3. Xem trạng thái, dừng và khởi động lại
 
 ```powershell
-npx.cmd playwright install chromium
-npm.cmd test -- flow 192.168.1.9 2026-11-23
-
-# Dừng rồi mở lại bản thử 3017, sau đó chạy với cùng IP và ngày.
-npm.cmd test -- persist 192.168.1.9 2026-11-23
+.\lan-trial\operations\Get-OperationsStatus.ps1 -DataDirectory 'C:\BaoCaoGiaoBan_Data'
+Get-ScheduledTask -TaskName 'BaoCaoGiaoBan-24x7'
+Get-Content 'C:\BaoCaoGiaoBan_Data\logs\watchdog.log' -Tail 30
 ```
 
-`flow` thử đăng nhập, nộp báo cáo kèm ảnh, xem trạng thái và trình chiếu. `persist` kiểm tra báo cáo và ảnh sau khi khởi động lại. Nhật ký MySQL và ảnh kiểm thử nằm trong `.lan-trial/`.
+`GET /api/health` trả **200** khi App và `SELECT 1` đều thành công, **503** khi DB lỗi/bận/hết thời gian chờ; không trả thông tin kết nối. Truy vấn có deadline 15 giây, chờ pool tối đa 3 giây, health query 2 giây; frontend chờ tối đa 25 giây.
 
-Khi kiểm tra tại nơi sử dụng, dùng thêm một máy tính hoặc điện thoại cùng LAN. Ngắt Internet trong khi giữ mạng nội bộ, mở mới trang và thử nộp báo cáo mô phỏng rồi mở trình chiếu bằng tài khoản KHNV.
+Dừng có kiểm soát bằng PowerShell quản trị (đặt đúng thư mục dữ liệu):
 
-</details>
+```powershell
+$env:GIAOBAN_DATA_DIR = 'C:\BaoCaoGiaoBan_Data'
+& "$env:GIAOBAN_DATA_DIR\tools\node\node.exe" .\lan-trial\operations\run.cjs stop
+Start-ScheduledTask -TaskName 'BaoCaoGiaoBan-24x7'
+```
 
-## Hỗ trợ
+Watchdog từ chối instance thứ hai bằng khóa TCP loopback, kiểm tra UUID/datadir MySQL trước khi nhận lại một DB còn sống, và khóa riêng cho web. Crash MySQL không buộc web thoát; health chuyển 503 rồi trở lại 200 khi DB phục hồi. Backoff tăng tới 60 giây; sau 10 lỗi liên tiếp nghỉ 15 phút rồi thử lại. Tác vụ Windows khởi động lại watchdog nếu chính watchdog lỗi.
 
-Phát triển bởi **Nguyễn Vũ Nhật Nam**. [Liên hệ hỗ trợ qua Zalo](https://zalo.me/0916337266)
+Log web/error/MySQL/watchdog/backup có giới hạn **10 MiB mỗi tệp, tối đa 14 tệp cho mỗi loại** (gồm tệp hiện tại). Không xoay/xóa redo log hoặc tệp dữ liệu InnoDB bằng script.
+
+## 4. Hot backup hằng ngày
+
+Cài lịch mặc định **23:00 giờ Việt Nam (+07:00)**, giữ 30 ngày sau lần backup mới thành công:
+
+```powershell
+.\lan-trial\operations\Install-BackupSchedule.ps1 `
+  -DataDirectory 'C:\BaoCaoGiaoBan_Data' `
+  -Destination 'D:\GiaoBan_Backup' -At '23:00'
+Start-ScheduledTask -TaskName 'BaoCaoGiaoBan-Backup'
+```
+
+Nhập mật khẩu 12–256 ký tự và giữ một bản phục hồi riêng. Mật khẩu dùng bởi tác vụ được bảo vệ bằng **DPAPI LocalMachine + ACL**, không đặt trên command line. Gói `.giaoban` dùng AES-256-GCM; có SQL toàn bộ DB, tài khoản nghiệp vụ, ảnh trong DB, config, CA/private key máy chủ và manifest hash. `mysqldump --single-transaction` cho phép tiếp tục ghi dữ liệu; khóa backup của MySQL chỉ ngăn DDL trong lúc dump, không dừng web/MySQL. Tất cả bảng ứng dụng phải là InnoDB.
+
+Đích NAS dùng UNC, không dùng ổ đĩa map theo phiên đăng nhập:
+
+```powershell
+.\lan-trial\operations\Install-BackupSchedule.ps1 `
+  -Destination '\\NAS\GiaoBanBackup' -At '12:30' `
+  -NasCredential (Get-Credential)
+```
+
+Có thể bỏ `-NasCredential` nếu NAS/domain đã cấp quyền cho tài khoản máy chủ chạy SYSTEM (`DOMAIN\SERVER$`). Nếu truyền credential, thông tin SMB cũng được lưu bằng DPAPI + ACL và chỉ dựng kết nối trong phiên tác vụ.
+
+Kiểm tra **thật** sau khi tạo lịch:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'BaoCaoGiaoBan-Backup'
+Get-Content 'C:\BaoCaoGiaoBan_Data\backup-status.json'
+Get-Content 'C:\BaoCaoGiaoBan_Data\logs\backup.log' -Tail 20
+```
+
+Phải thấy `status=success`, file backup mới và `LastTaskResult=0`. Lỗi dump, NAS, mã hóa hoặc đĩa đầy trả mã thoát khác 0 và ghi trạng thái lỗi. Không xóa bản tốt cũ khi backup mới thất bại. Log không thay thế giám sát của IT: cần kiểm tra lần backup thành công gần nhất và diễn tập phục hồi định kỳ.
+
+Backup thủ công không dừng dịch vụ: dùng mục [3] trong `Khởi động.cmd`, hoặc gọi `backup-operations.ps1 -Action create -DataDirectory ... -Destination ...`.
+
+## 5. Khôi phục khi đổi máy
+
+1. Chuẩn bị cùng source/version, thư viện, build, Node và MySQL Community 8.4 trên máy đích. Không bật watchdog trên máy đích trước khi restore.
+2. Chuyển `.giaoban` và nhập mật khẩu đã giữ riêng. DPAPI của máy cũ không dùng để lấy mật khẩu trên máy mới.
+3. Trong PowerShell quản trị:
+
+```powershell
+.\lan-trial\backup-operations.ps1 -Action restore `
+  -ApplicationDirectory $PWD.Path -DataDirectory 'C:\BaoCaoGiaoBan_Data' `
+  -BackupFile 'D:\Backup\GiaoBan-....giaoban' `
+  -Mysqld 'C:\Installers\mysql-8.4.13-winx64\bin\mysqld.exe'
+```
+
+Restore yêu cầu watchdog/MySQL cũ đã dừng. Script kiểm tra mã hóa, đường dẫn và hash, dựng MySQL ứng viên để import/đọc lại trước khi chuyển sang dữ liệu khôi phục. Bản đang có được giữ trong `recovery-before-*`; khi chuyển tệp lỗi, script quay lại vị trí cũ. Đảm bảo đủ dung lượng cho SQL giải nén, DB ứng viên và bản DB cũ.
+
+4. Chạy `Install-WindowsService.ps1` với IP/card của máy đích; CA/key từ backup được giữ, không dùng `-RotateLegacyCa`. Kiểm tra HTTPS bằng CA cũ, đăng nhập, mở báo cáo và ảnh; phiên JWT cũ bị thu hồi.
+5. Cài lại lịch backup trên máy mới và thử backup/restore. Sau nghiệm thu, IT có thể lưu trữ bản `recovery-before-*`; script không tự xóa bản DB cũ này.
+
+Định dạng hot backup mới là **format 2**. Các gói cold backup format 1 cũ cần công cụ phiên bản cũ để khôi phục vào bản cũ, sau đó di chuyển dữ liệu bằng quy trình nâng cấp ở trên; không đổi đuôi tệp để nạp trực tiếp.
+
+## 6. Kiểm thử và nghiệm thu tại cơ quan
+
+```powershell
+npm.cmd run test:unit
+npm.cmd run build
+node .\lan-trial\operations\integration.cjs 'C:\Installers\mysql-8.4.13-winx64\bin\mysqld.exe' 'D:\GiaoBan_Test'
+```
+
+Integration tạo **thư mục mới riêng**, kiểm tra cổng trống rồi chạy DB giả; thử health 200/503, crash Node/MySQL, chống instance trùng, hot backup khi vẫn ghi DB, restore và HTTPS bằng CA gốc. Không chạy trên thư mục dữ liệu thật. Máy thử cần đủ đĩa và cổng 3019/33319–33322 trống.
+
+Trước Go-Live, IT phải reboot máy chủ để xác nhận tác vụ SYSTEM chạy trước khi đăng nhập, thử từ thiết bị khoa khi ngắt WAN, kiểm tra NAS dưới tài khoản tác vụ, và đo tải đồng thời 12 khoa. Các bước này xác minh phần cứng, tài khoản Windows và mạng thực tế, không thể thay bằng unit test.

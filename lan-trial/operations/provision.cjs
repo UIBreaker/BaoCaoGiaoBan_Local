@@ -2,8 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const bcrypt = require('bcryptjs');
-const trial = require('./lan-trial/config.cjs');
-const departments = require('./server/src/config/officialDepartments');
+const trial = require('./config.cjs');
+const departments = require(require('node:path').join(trial.root, 'server/src/config/officialDepartments'));
 
 async function provision(admin, config) {
   await admin.query("ALTER USER 'root'@'localhost' IDENTIFIED BY ?", [config.rootPassword]);
@@ -26,7 +26,7 @@ async function provision(admin, config) {
 }
 
 async function provisionAccounts(pool) {
-  const { ensureArchiveTables } = require('./server/src/controllers/archiveTrashController');
+  const { ensureArchiveTables } = require(path.join(trial.root, 'server/src/controllers/archiveTrashController'));
   await ensureArchiveTables(pool);
   const accounts = [
     { username: 'Khnv', department_code: 'khnv', department_name: 'Kế hoạch Nghiệp vụ', role: 'admin' },

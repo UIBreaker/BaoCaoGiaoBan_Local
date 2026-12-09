@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect, useMemo, useContext } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { 
@@ -85,43 +86,15 @@ const DynamicFormSubmissions = ({ formCode: propFormCode, onBack, readOnly = fal
     if (formCode) fetchSubmissions();
   }, [formCode, selectedDate]);
 
-  // Kiểm tra quyền SỬA bản ghi (Chỉ người có quyền sửa / Admin / Người nộp mới được sửa)
+  // Use the server's resolved permission and the same department/owner boundary.
   const canEditSubmission = (sub) => {
-    if (isReadOnly) return false;
-    if (!user) return false;
+    if (isReadOnly || !user) return false;
     if (user.role === 'admin') return true;
-    if (sub && sub.submitted_by_user === user.username) return true;
-
-    const perms = formMeta?.permissions || [];
-    if (perms.length === 0) return true;
-
-    return perms.some(p => {
-      if (p.permission !== 'edit') return false;
-      if (p.target_type === 'all') return true;
-      if (p.target_type === 'user' && (p.target_value === user.username || p.target_value === user.departmentCode)) return true;
-      if (p.target_type === 'dept' && p.target_value === user.departmentCode) return true;
-      return false;
-    });
+    return formMeta?.userPermission === 'edit' && sub?.department_code === user.departmentCode &&
+      (user.departmentCode !== 'personal' || sub.submitted_by_user === user.username);
   };
 
-  // Kiểm tra quyền XÓA bản ghi
-  const canDeleteSubmission = (sub) => {
-    if (isReadOnly) return false;
-    if (!user) return false;
-    if (user.role === 'admin') return true;
-    if (sub && sub.submitted_by_user === user.username) return true;
-
-    const perms = formMeta?.permissions || [];
-    if (perms.length === 0) return true;
-
-    return perms.some(p => {
-      if (p.permission !== 'edit') return false;
-      if (p.target_type === 'all') return true;
-      if (p.target_type === 'user' && (p.target_value === user.username || p.target_value === user.departmentCode)) return true;
-      if (p.target_type === 'dept' && p.target_value === user.departmentCode) return true;
-      return false;
-    });
-  };
+  const canDeleteSubmission = canEditSubmission;
 
   // Xóa bản ghi
   const handleDeleteSubmission = async (subId, e) => {
@@ -309,7 +282,7 @@ const DynamicFormSubmissions = ({ formCode: propFormCode, onBack, readOnly = fal
   }, [schemaFields, filteredSubmissions]);
 
   // KPI Calculations
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayInVietnam();
   const todayCount = submissions.filter(s => s.submission_date === todayStr).length;
   const uniqueSubmitters = new Set(submissions.map(s => s.submitted_by_user)).size;
 
@@ -354,7 +327,7 @@ const DynamicFormSubmissions = ({ formCode: propFormCode, onBack, readOnly = fal
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `BaoCao_${formMeta?.code || formCode}_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `BaoCao_${formMeta?.code || formCode}_${todayInVietnam()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -802,7 +775,7 @@ const DynamicFormSubmissions = ({ formCode: propFormCode, onBack, readOnly = fal
               <EmbeddedTrackerField
                 field={tf}
                 themeColor={themeColor}
-                currentDate={selectedDate || new Date().toISOString().split('T')[0]}
+                currentDate={selectedDate || todayInVietnam()}
                 currentUserDept={user?.department_code}
               />
             </div>
@@ -1447,7 +1420,7 @@ const DynamicFormSubmissions = ({ formCode: propFormCode, onBack, readOnly = fal
                   <div style={{ fontSize: '0.9rem', fontWeight: 'bold', textTransform: 'uppercase' }}>Cộng Hòa Xã Hội Chủ Nghĩa Việt Nam</div>
                   <div style={{ fontSize: '0.88rem', fontWeight: 'bold', fontStyle: 'italic', textDecoration: 'underline' }}>Độc lập - Tự do - Hạnh phúc</div>
                   <div style={{ fontSize: '0.8rem', fontStyle: 'italic', marginTop: '4px', color: '#475569' }}>
-                    Bình Long, ngày {new Date().getDate()} tháng {new Date().getMonth() + 1} năm {new Date().getFullYear()}
+                    Bình Long, ngày {Number(todayInVietnam().slice(8, 10))} tháng {Number(todayInVietnam().slice(5, 7))} năm {todayInVietnam().slice(0, 4)}
                   </div>
                 </div>
               </div>

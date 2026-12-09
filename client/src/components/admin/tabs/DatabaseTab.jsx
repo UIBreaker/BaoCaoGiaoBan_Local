@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../../../utils/vietnamDate';
 import React, { useEffect, useState } from 'react';
 import { FaCalendarAlt, FaDatabase, FaFileAlt, FaHdd, FaImage, FaSync } from 'react-icons/fa';
 import reportService from '../../../services/reportService';
@@ -39,7 +40,7 @@ function Metric({ label, value, detail, Icon = FaFileAlt, tone = 'blue' }) {
 }
 
 export default function DatabaseTab({ date }) {
-  const [selectedDate, setSelectedDate] = useState(() => date || new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => date || todayInVietnam());
   const [refresh, setRefresh] = useState(0);
   const [overview, setOverview] = useState(null);
   const [daily, setDaily] = useState(null);

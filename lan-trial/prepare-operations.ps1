@@ -1,4 +1,5 @@
-﻿$operationsNode = 'node-v24.18.0-win-x64'
+﻿. (Join-Path $PSScriptRoot 'operations-paths.ps1')
+$operationsNode = 'node-v24.18.0-win-x64'
 
 function Show-OperationsSetupResult([bool] $alreadyPrepared) {
     $result = if ($alreadyPrepared) { 'Máy này đã Setup Giao ban.' } else { 'Setup thành công.' }
@@ -127,7 +128,7 @@ function Install-OperationsPackages([string] $runtime, [string] $node, [switch] 
     $bin = Split-Path $node -Parent
     $npm = Join-Path $bin 'node_modules\npm\bin\npm-cli.js'
     if (!(Test-Path -LiteralPath $npm -PathType Leaf)) { throw 'Thiếu chương trình npm trong bộ Node.js. Hãy kiểm tra lại cài đặt Node.js.' }
-    $log = Join-Path $runtime 'setup-tools.log'
+    $log = Join-Path (Get-OperationsDataDirectory $runtime) 'logs\setup-tools.log'
     $previousPath = $env:Path
     $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
     Push-Location -LiteralPath $runtime
@@ -150,7 +151,7 @@ function Install-OperationsPackages([string] $runtime, [string] $node, [switch] 
 }
 
 function Write-OperationsMobileProfile([string] $runtime) {
-    $ca = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $runtime 'giao-ban-lan-ca.cer')))
+    $ca = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path (Get-OperationsDataDirectory $runtime) 'giao-ban-lan-ca.cer')))
     $rootId = [guid]::NewGuid()
     $profileId = [guid]::NewGuid()
     $xml = @"
@@ -172,11 +173,12 @@ function Write-OperationsMobileProfile([string] $runtime) {
 <key>PayloadContent</key><data>$ca</data>
 </dict></array></dict></plist>
 "@
-    [IO.File]::WriteAllText((Join-Path $runtime 'giao-ban-lan.mobileconfig'), $xml)
+    [IO.File]::WriteAllText((Join-Path (Get-OperationsDataDirectory $runtime) 'giao-ban-lan.mobileconfig'), $xml)
 }
 
 function Export-OperationsDeviceTrust([string] $runtime) {
-    $runtime = (Resolve-Path -LiteralPath $runtime).Path
+    $codeRoot = (Resolve-Path -LiteralPath $runtime).Path
+    $runtime = Get-OperationsDataDirectory $runtime
     $publicCa = Join-Path $runtime 'giao-ban-lan-ca.cer'
     $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
     try {
@@ -208,7 +210,9 @@ function Export-OperationsDeviceTrust([string] $runtime) {
         [IO.File]::WriteAllText((Join-Path $folder 'Cai chung chi Giao ban.cmd'),
             [regex]::Replace($installer, '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
         $mobile = Join-Path $folder 'giao-ban-lan.mobileconfig'
-        if (!(Test-Path -LiteralPath $mobile)) { Write-OperationsMobileProfile $folder }
+        $profile = Join-Path $runtime 'giao-ban-lan.mobileconfig'
+        if (!(Test-Path -LiteralPath $profile)) { Write-OperationsMobileProfile $codeRoot }
+        Copy-Item -LiteralPath $profile -Destination $mobile -Force
         $guide = @"
 CÀI TRƯỚC CHỨNG CHỈ GIAO BAN CHO THIẾT BỊ
 
@@ -269,60 +273,64 @@ https://support.apple.com/102390
     } finally { $certificate.Dispose() }
 }
 
-function Initialize-OperationsRuntime([string] $project, [string] $runtime, [string] $node, [string] $mysql) {
-    if (Test-Path -LiteralPath $runtime) { throw "Thư mục $runtime đã tồn tại nhưng chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao trước khi chạy." }
+function Initialize-OperationsRuntime([string] $project, [string] $runtime, [string] $node, [string] $mysql, [switch] $CodeOnly) {
+    if (Test-Path -LiteralPath $runtime) { throw "Application folder already exists: $runtime" }
     $parent = [IO.Path]::GetFullPath((Join-Path $project 'build'))
-    if ([IO.Path]::GetFullPath($runtime) -ne (Join-Path $parent 'restore-ops')) { throw 'Sai thư mục tạo máy chủ Giao ban.' }
-    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    if ([IO.Path]::GetFullPath($runtime) -ne (Join-Path $parent 'restore-ops')) { throw 'Unexpected application directory.' }
+    [void][IO.Directory]::CreateDirectory($parent)
     $stage = Join-Path $parent ('restore-ops-setup-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    & icacls.exe $stage '/inheritance:r' '/grant:r' ("*${user}:(OI)(CI)F") '*S-1-5-18:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Không giới hạn được quyền của thư mục dữ liệu Giao ban.' }
-
-    foreach ($dir in 'client','server','database','lan-trial') {
-        New-Item -ItemType Directory -Path (Join-Path $stage $dir) | Out-Null
-    }
-    foreach ($file in 'package.json','package-lock.json','database/schema.sql','lan-trial/schema-extension.sql','lan-trial/windows-ca-installer.cmd',
-        'client/package.json','client/package-lock.json','client/index.html','client/vite.config.js','client/jsconfig.json') {
+    New-OperationsPrivateDirectory $stage
+    foreach ($dir in 'client','server') { [void][IO.Directory]::CreateDirectory((Join-Path $stage $dir)) }
+    foreach ($file in 'package.json','package-lock.json','client/package.json','client/package-lock.json','client/index.html','client/vite.config.js','client/jsconfig.json') {
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination (Join-Path $stage $file)
     }
-    foreach ($dir in 'server/src','client/src','client/public') {
+    foreach ($dir in 'server/src','client/src','client/public','database','lan-trial') {
         Copy-Item -LiteralPath (Join-Path $project $dir) -Destination (Join-Path $stage $dir) -Recurse
     }
-    $tools = Join-Path $project 'lan-trial/operations'
-    foreach ($file in 'config.cjs','run.cjs','mdns.cjs','certificates.cjs') {
-        Copy-Item -LiteralPath (Join-Path $tools $file) -Destination (Join-Path $stage "lan-trial/$file")
+    Install-OperationsPackages $stage $node -Client
+    if (!$CodeOnly) {
+        & $node (Join-Path $stage 'lan-trial/operations/run.cjs') init $mysql
+        if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the external MySQL data directory.' }
     }
-    foreach ($file in 'provision.cjs','Setup-OfficeHttps.ps1','Use-LocalMySql.ps1') {
-        Copy-Item -LiteralPath (Join-Path $tools $file) -Destination (Join-Path $stage $file)
+    [IO.Directory]::Move($stage, $runtime)
+}
+
+function Copy-OperationsLegacyData([string] $runtime) {
+    $legacyRuntime = $runtime
+    $legacy = Join-Path $legacyRuntime '.lan-trial'
+    $legacyConfig = Join-Path $legacy 'config.json'
+    if (!(Test-Path -LiteralPath $legacyConfig) -or (Get-Content -LiteralPath $legacyConfig -Raw | ConvertFrom-Json).port -ne 33319) {
+        $legacyRuntime = Join-Path $runtime 'build\restore-ops'
+        $legacy = Join-Path $legacyRuntime '.lan-trial'
     }
-    try {
-        Install-OperationsPackages $stage $node -Client
-        Write-GiaoBanStep 5 5 'Khởi tạo MySQL và tài khoản'
-        Write-Host 'Đang tạo MySQL cục bộ và tài khoản quản trị cho kho trống...'
-        & $node (Join-Path $stage 'lan-trial/run.cjs') init $mysql
-        if ($LASTEXITCODE -ne 0) { throw 'Không khởi tạo được MySQL cục bộ.' }
-        [IO.Directory]::Move($stage, $runtime)
-    } catch {
-        throw "$($_.Exception.Message) Thư mục thiết lập để kiểm tra nằm ở $stage."
+    $target = Get-OperationsDataDirectory $runtime
+    if ((Test-Path -LiteralPath (Join-Path $target 'initialized')) -or !(Test-Path -LiteralPath (Join-Path $legacy 'initialized'))) { return }
+    if (Test-Path -LiteralPath $target) { throw 'External data folder already exists but is incomplete. Inspect it before migration.' }
+    if (Test-OperationsRuntimeListening) { throw 'Stop the legacy web/MySQL before migrating its data.' }
+    $stage = $target + '.migrate-' + [guid]::NewGuid().ToString('N')
+    New-OperationsPrivateDirectory $stage
+    foreach ($item in Get-ChildItem -LiteralPath $legacy -Force -Recurse) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Legacy data contains a junction.' }
     }
+    Copy-Item -Path (Join-Path $legacy '*') -Destination $stage -Recurse -Force
+    [void][IO.Directory]::CreateDirectory((Join-Path $stage 'logs'))
+    foreach ($log in Get-ChildItem -LiteralPath $stage -Filter '*.log' -File) { Move-Item -LiteralPath $log.FullName -Destination (Join-Path $stage 'logs') }
+    foreach ($name in 'giao-ban-lan-ca.cer','giao-ban-lan.mobileconfig') {
+        if (Test-Path -LiteralPath (Join-Path $legacyRuntime $name)) { Copy-Item -LiteralPath (Join-Path $legacyRuntime $name) -Destination (Join-Path $stage $name) }
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $stage 'mysql-data\auto.cnf'))) { throw 'Legacy database UUID is missing; original data remains untouched.' }
+    $config = Get-Content -LiteralPath (Join-Path $stage 'config.json') -Raw | ConvertFrom-Json
+    if ($config.database -ne 'hospital_report_restore_ops' -or $config.port -ne 33319) { throw 'Unexpected legacy database.' }
+    [IO.Directory]::Move($stage, $target)
+    Write-Host "Data copied to $target. The legacy copy is preserved. Exportable CA material is required before enabling automatic backup."
 }
 
 function Read-OperationsConfig([string] $runtime, [string] $node) {
-    Push-Location -LiteralPath $runtime
-    try {
-        & $node -e "require('./lan-trial/config.cjs').readConfig()" | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Cấu hình MySQL của bản cục bộ không hợp lệ.' }
-        if (!(Test-Path -LiteralPath '.lan-trial\mysql-data\auto.cnf' -PathType Leaf)) {
-            throw 'Thiếu thư mục dữ liệu MySQL của bản cục bộ.'
-        }
-        $config = Get-Content -LiteralPath '.lan-trial\config.json' -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops') {
-            throw 'Cấu hình MySQL nằm ngoài bản Giao ban cục bộ.'
-        }
-        return $config
-    } finally { Pop-Location }
+    $data = Get-OperationsDataDirectory $runtime
+    $config = Get-Content -LiteralPath (Join-Path $data 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($config.host -ne '127.0.0.1' -or $config.port -ne 33319 -or $config.database -ne 'hospital_report_restore_ops' -or
+        !(Test-Path -LiteralPath (Join-Path $data 'mysql-data\auto.cnf'))) { throw 'Invalid external MySQL configuration.' }
+    return $config
 }
 
 function Test-OperationsPackages([string] $runtime, [string] $node) {
@@ -335,16 +343,16 @@ function Test-OperationsPackages([string] $runtime, [string] $node) {
 
 function Test-OperationsRuntimeListening {
     return [bool]([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
-        Where-Object Port -in 3019,33319)
+        Where-Object Port -in 3019,33319,33320)
 }
 
 function Update-OperationsApplicationSource([string] $project, [string] $runtime, [string] $node) {
     [void](Read-OperationsConfig $runtime $node)
-    $pending = Join-Path $runtime '.lan-trial\source-update-pending'
+    $pending = Join-Path (Get-OperationsDataDirectory $runtime) 'source-update-pending'
     $files = @('package.json', 'package-lock.json', 'client/package.json', 'client/package-lock.json',
         'client/index.html', 'client/vite.config.js', 'client/jsconfig.json')
-    foreach ($directory in 'server/src', 'client/src', 'client/public') {
-        $files += Get-ChildItem -LiteralPath (Join-Path $project $directory) -Recurse -File |
+    foreach ($directory in 'server/src', 'client/src', 'client/public', 'lan-trial', 'database') {
+        $files += Get-ChildItem -LiteralPath (Join-Path $project $directory) -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notmatch '\.test\.' } |
             ForEach-Object { $_.FullName.Substring($project.TrimEnd('\').Length + 1) }
     }
@@ -375,7 +383,9 @@ function Update-OperationsApplicationSource([string] $project, [string] $runtime
 function Prepare-OperationsProject([string] $project, [string] $runtime) {
     Write-GiaoBanStep 1 5 'Kiểm tra máy và thư mục dự án'
     if (![Environment]::Is64BitOperatingSystem) { throw 'Setup cần Windows 64-bit.' }
-    $installed = Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf
+    $env:GIAOBAN_DATA_DIR = Get-OperationsDataDirectory $runtime
+    Copy-OperationsLegacyData $runtime
+    $installed = Test-Path -LiteralPath (Join-Path $env:GIAOBAN_DATA_DIR 'initialized') -PathType Leaf
     if (!$installed -and (Test-Path -LiteralPath $runtime)) {
         throw "Thư mục $runtime chưa có dữ liệu hoàn chỉnh. Hãy kiểm tra bản sao đang chép rồi chạy lại Setup."
     }
@@ -396,6 +406,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
 
     Write-GiaoBanStep 3 5 'Kiểm tra MySQL và Visual C++'
     if ($installed) {
+        if (!(Test-Path -LiteralPath $runtime)) { Initialize-OperationsRuntime $project $runtime $node (Get-OperationsMySql $project) -CodeOnly }
         $config = Read-OperationsConfig $runtime $node
         $mysql = $config.executable
         if (!$mysql -or !(Test-Path -LiteralPath $mysql -PathType Leaf)) {
@@ -403,7 +414,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         }
         if (Confirm-OperationsMySql $mysql $project) { $changed = $true }
         if ($mysql -ne $config.executable) {
-            & (Join-Path $runtime 'Use-LocalMySql.ps1') -Mysqld $mysql
+            & (Join-Path $runtime 'lan-trial\operations\Use-LocalMySql.ps1') -Mysqld $mysql
             $changed = $true
         }
         Write-GiaoBanStep 4 5 'Kiểm tra thư viện và giao diện'
@@ -418,7 +429,7 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
             $changed = $true
         } elseif ($source.Changed) {
             $npm = Join-Path (Split-Path $node -Parent) 'node_modules\npm\bin\npm-cli.js'
-            $log = Join-Path $runtime 'setup-tools.log'
+            $log = Join-Path (Get-OperationsDataDirectory $runtime) 'logs\setup-tools.log'
             $previousImport = $env:VITE_RESTORE_ARCHIVE_IMPORT
             try {
                 $env:VITE_RESTORE_ARCHIVE_IMPORT = '1'
@@ -434,13 +445,13 @@ function Prepare-OperationsProject([string] $project, [string] $runtime) {
         [void](Confirm-OperationsMySql $mysql $project)
         Write-GiaoBanStep 4 5 'Cài thư viện và dựng giao diện'
         Initialize-OperationsRuntime $project $runtime $node $mysql
-        Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $runtime\.lan-trial\ops-logins.json."
+        Write-Host "Tài khoản quản trị Khnv đã được tạo. Mật khẩu ban đầu nằm trong $env:GIAOBAN_DATA_DIR\ops-logins.json."
     }
     [void](Read-OperationsConfig $runtime $node)
     if (!(Test-OperationsPackages $runtime $node) -or
         !(Test-Path -LiteralPath (Join-Path $runtime 'client\dist\index.html') -PathType Leaf)) {
         throw 'Setup chưa tạo đủ thư viện hoặc giao diện.'
     }
-    if ($installed -and $source.Changed) { Remove-Item -LiteralPath (Join-Path $runtime '.lan-trial\source-update-pending') -ErrorAction Stop }
+    if ($installed -and $source.Changed) { Remove-Item -LiteralPath (Join-Path (Get-OperationsDataDirectory $runtime) 'source-update-pending') -ErrorAction Stop }
     Show-OperationsSetupResult (!$changed)
 }

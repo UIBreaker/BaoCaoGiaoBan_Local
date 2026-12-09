@@ -165,44 +165,7 @@ function Write-RestoreDhcpGuide($network) {
 }
 
 function Update-RestoreCertificate([string] $restore, [string] $ip) {
-    Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
-    Import-Module (Join-Path $PSHOME 'Modules\PKI\PKI.psd1')
-    $tls = Join-Path $restore '.lan-trial\office-tls'
-    $hostname = Join-Path $tls 'hostname.txt'
-    $pfx = Join-Path $tls 'server.pfx'
-    if (!(Test-Path -LiteralPath (Join-Path $tls 'passphrase.txt') -PathType Leaf)) {
-        throw 'Chưa thiết lập HTTPS cho bản khôi phục trên máy này.'
-    }
-    $secret = [IO.File]::ReadAllText((Join-Path $tls 'passphrase.txt')).Trim()
-    $password = ConvertTo-SecureString $secret -AsPlainText -Force
-    if ((Test-Path -LiteralPath $pfx) -and (Test-Path -LiteralPath $hostname) -and
-        [IO.File]::ReadAllText($hostname).Trim() -eq $ip) {
-        $leaf = (Get-PfxData -FilePath $pfx -Password $password).EndEntityCertificates[0]
-        if ($leaf.NotAfter -gt (Get-Date).AddDays(14) -and
-            $leaf.DnsNameList.Unicode -contains 'giaoban.ttytbinhlong.internal' -and
-            $leaf.DnsNameList.Unicode -contains 'giaoban-ttytbinhlong.local') { return }
-    }
-
-    $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $restore 'giao-ban-lan-ca.cer'))
-    $signer = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($ca.Thumbprint)" -ErrorAction SilentlyContinue
-    if (!$signer -or !$signer.HasPrivateKey -or $signer.NotAfter -le (Get-Date).AddDays(14)) {
-        throw 'Không tìm thấy khóa ký CA còn hiệu lực trong tài khoản Windows này. Hãy dùng tài khoản đã thiết lập HTTPS hoặc cấp lại CA cho máy chủ này.'
-    }
-
-    Write-Host "Đang cấp chứng chỉ HTTPS cho $ip bằng CA hiện tại."
-    $expiry = (Get-Date).AddDays(365)
-    if ($signer.NotAfter -lt $expiry) { $expiry = $signer.NotAfter }
-    $leaf = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ip" -Signer $signer `
-        -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' `
-        -KeyExportPolicy Exportable -NotAfter $expiry -TextExtension @("2.5.29.17={text}IPAddress=$ip&DNS=giaoban.ttytbinhlong.internal&DNS=giaoban-ttytbinhlong.local")
-    $tempPfx = Join-Path $tls ('server-' + [guid]::NewGuid().ToString('N') + '.pfx')
-    try {
-        Export-PfxCertificate -Cert $leaf -FilePath $tempPfx -Password $password | Out-Null
-        Move-Item -LiteralPath $tempPfx -Destination $pfx -Force
-        [IO.File]::WriteAllText($hostname, $ip)
-    } finally {
-        if (Test-Path -LiteralPath $tempPfx) { Remove-Item -LiteralPath $tempPfx }
-    }
+    & (Join-Path $restore 'lan-trial\operations\Setup-OfficeHttps.ps1') -LanIp $ip -DataDirectory (Get-OperationsDataDirectory $restore) -Renew
 }
 
 function Get-RestoreFirewallName([guid] $adapter) { 'GiaoBan-Restore-LAN-3019-' + $adapter.ToString('N') }

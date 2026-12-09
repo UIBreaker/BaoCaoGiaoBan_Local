@@ -1,3 +1,4 @@
+import { todayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect, useRef, useMemo, useContext } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { 
@@ -9,6 +10,7 @@ import {
   FaCalendarAlt,
   FaPlus,
   FaTrash,
+  FaTimes,
   FaHospital,
   FaUser,
   FaClock,
@@ -532,7 +534,7 @@ const DynamicFormRenderer = ({
       const d = initialSubmission.submission_date;
       return typeof d === 'string' && d.includes('T') ? d.split('T')[0] : d;
     }
-    return new Date().toISOString().split('T')[0];
+    return todayInVietnam();
   });
   const [loading, setLoading] = useState(!initialMeta);
   const [submitting, setSubmitting] = useState(false);

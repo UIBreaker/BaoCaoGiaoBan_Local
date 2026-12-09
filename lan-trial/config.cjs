@@ -75,4 +75,4 @@ function poolOptions() {
   return verifiedPoolOptions;
 }
 
-module.exports = { root, state, data, configFile, host, port, database, webPort, rejectOverrides, readConfig, settings, verify, enableApp, poolOptions };
+module.exports = process.env.GIAOBAN_PROFILE === 'operations' ? require('./operations/config.cjs') : { root, state, data, configFile, host, port, database, webPort, rejectOverrides, readConfig, settings, verify, enableApp, poolOptions };

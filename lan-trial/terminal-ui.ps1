@@ -48,7 +48,9 @@ function Invoke-GiaoBanProcess([string] $executable, [string[]] $arguments, [str
         while (!$process.WaitForExit(120)) { Write-GiaoBanActivity $label $started }
         $output = $stdout.GetAwaiter().GetResult()
         $errorOutput = $stderr.GetAwaiter().GetResult()
-        [IO.File]::AppendAllText($log, ("`r`n[{0:yyyy-MM-dd HH:mm:ss}] {1}`r`n{2}{3}" -f (Get-Date), $label, $output, $errorOutput), [Text.UTF8Encoding]::new($false))
+        $entry = ("`r`n[{0:yyyy-MM-dd HH:mm:ss}] {1}`r`n{2}{3}" -f (Get-Date), $label, $output, $errorOutput)
+        if (Get-Command Add-OperationsLog -ErrorAction SilentlyContinue) { Add-OperationsLog $log $entry }
+        else { [IO.File]::AppendAllText($log,$entry,[Text.UTF8Encoding]::new($false)) }
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output; ErrorOutput = $errorOutput }
     } finally { Clear-GiaoBanActivity; $process.Dispose() }
 }

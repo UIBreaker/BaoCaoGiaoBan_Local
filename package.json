@@ -6,7 +6,8 @@
   "scripts": {
     "build": "npm --prefix client run build",
     "start": "node lan-trial/run.cjs start",
-    "test": "node lan-trial/smoke.cjs"
+    "test": "node lan-trial/smoke.cjs",
+    "test:unit": "node --test \"server/src/**/*.test.cjs\" \"client/src/**/*.test.cjs\" \"lan-trial/operations/*.test.cjs\""
   },
   "dependencies": {
     "@homebridge/ciao": "^1.4.2",

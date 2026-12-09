@@ -1,3 +1,4 @@
+import { yesterdayInVietnam } from '../../../utils/vietnamDate';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   FaHistory, FaCalendarAlt, FaHospital, FaCheckCircle, FaClock, FaSearch, FaEye, FaLock, FaFileAlt, FaTimes, FaSync, FaUser, FaLayerGroup, FaWpforms, FaExchangeAlt, FaPrint
@@ -16,7 +17,7 @@ const SubmissionHistoryTab = ({ onViewReportDetail, onPrintReport }) => {
   const [subTab, setSubTab] = useState('shift_reports');
 
   // Common Date Filter
-  const yesterday = useMemo(() => new Date(Date.now() - 17 * 3600000).toISOString().slice(0, 10), []);
+  const yesterday = useMemo(() => yesterdayInVietnam(), []);
 
   const [filterDate, setFilterDate] = useState(yesterday);
   const [useDateRange, setUseDateRange] = useState(false);

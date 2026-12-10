@@ -90,6 +90,28 @@ function Install-GiaoBanPublicCa($certificate, $store) {
     } finally { $store.Close() }
 }
 
+function Test-GiaoBanIsAdmin {
+    try {
+        $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Test-GiaoBanServerChainMatchesCa($serverCert, [string] $expectedCaThumbprint) {
+    if (!$serverCert -or !$expectedCaThumbprint) { return $false }
+    $x509 = [Security.Cryptography.X509Certificates.X509Certificate2]::new($serverCert)
+    $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+    try {
+        $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+        if (!$chain.Build($x509) -or $chain.ChainElements.Count -eq 0) { return $false }
+        $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+        return ($root.Thumbprint -ieq $expectedCaThumbprint)
+    } finally {
+        $chain.Dispose()
+        $x509.Dispose()
+    }
+}
+
 function Find-JsonObjectEnd([string] $text, [int] $openIndex) {
     $depth = 0
     $inString = $false
@@ -224,6 +246,7 @@ try {
 
     Write-CaStep 1 4 'Kiểm tra tính toàn vẹn chứng chỉ máy chủ'
     $certificate = Read-GiaoBanPublicCa ([Convert]::FromBase64String('__GIAOBAN_CA_BASE64__')) '__GIAOBAN_CA_SHA256__'
+    $expectedCaThumbprint = $certificate.Thumbprint
     try {
         Write-Host ("  ✓  Chứng chỉ : $($certificate.Subject)") -ForegroundColor Green
         Write-Host ("  ✓  Hiệu lực  : đến $($certificate.NotAfter.ToString('dd/MM/yyyy'))") -ForegroundColor Gray
@@ -233,9 +256,17 @@ try {
         $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser')
         try { Install-GiaoBanPublicCa $certificate $store }
         finally { $store.Dispose() }
+        if (Test-GiaoBanIsAdmin) {
+            try {
+                $machineStore = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+                try { Install-GiaoBanPublicCa $certificate $machineStore }
+                finally { $machineStore.Dispose() }
+            } catch {}
+        }
     } finally { $certificate.Dispose() }
 
     Write-CaStep 3 4 'Xác minh kết nối HTTPS tới máy chủ Giao ban'
+    try { & ipconfig.exe /flushdns > $null 2>&1 } catch {}
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $request = [Net.HttpWebRequest]::Create($url)
@@ -246,14 +277,17 @@ try {
         $response = $request.GetResponse()
         try {
             if ([int]$response.StatusCode -ne 200) { throw 'Máy chủ chưa trả về trang đăng nhập.' }
-            Write-Host "  ✓  Kết nối $url hợp lệ (HTTPS 200 OK)" -ForegroundColor Green
+            if (!(Test-GiaoBanServerChainMatchesCa $request.ServicePoint.Certificate $expectedCaThumbprint)) {
+                throw 'Tệp cài CA này là của máy chủ CŨ, không khớp với chứng chỉ máy chủ đang chạy! Hãy xóa tệp này và tải lại tệp mới nhất từ máy chủ Giao ban.'
+            }
+            Write-Host "  ✓  Kết nối $url hợp lệ và khớp đúng CA máy chủ (HTTPS 200 OK)" -ForegroundColor Green
         } finally { $response.Close() }
     } catch {
         Write-Host ''
-        Write-Host '  !  ĐÃ CÀI CA, NHƯNG CHƯA KẾT NỐI ĐƯỢC TỚI TRANG GIAO BAN.' -ForegroundColor Yellow
-        Write-Host '     Kiểm tra máy đang kết nối cùng Wi-Fi/LAN với máy chủ và dịch vụ đang chạy.' -ForegroundColor Gray
-        Write-Host '     Kiểm tra ngày giờ Windows có chính xác không, rồi thử mở lại Chrome/Edge.' -ForegroundColor Gray
-        Write-Host ("     Chi tiết: $($_.Exception.Message)") -ForegroundColor DarkGray
+        Write-Host '  !  ĐÃ CÀI CA, NHƯNG CHƯA XÁC MINH KHỚP VỚI MÁY CHỦ GIAO BAN.' -ForegroundColor Yellow
+        Write-Host ("     Chi tiết: $($_.Exception.Message)") -ForegroundColor Red
+        Write-Host '     Kiểm tra: đúng mạng LAN/Wi-Fi, dịch vụ đang chạy, đúng ngày giờ Windows,' -ForegroundColor Gray
+        Write-Host '     và đảm bảo tệp Cai chung chi Giao ban.cmd được tải từ ĐÚNG máy chủ hiện tại.' -ForegroundColor Gray
         exit 2
     }
 

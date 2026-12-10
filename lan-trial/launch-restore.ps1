@@ -201,7 +201,7 @@ function Start-RestoreTray {
 }
 
 function Ensure-LocalMachineCaTrust([string] $publicCa) {
-    if (!(Test-Path -LiteralPath $publicCa -PathType Leaf)) { return $false }
+    if (!(Test-Path -LiteralPath $publicCa -PathType Leaf)) { return [pscustomobject]@{ Trusted = $false; NewlyInstalled = $false } }
     $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCa)
     try {
         $thumb = $certificate.Thumbprint
@@ -212,10 +212,63 @@ function Ensure-LocalMachineCaTrust([string] $publicCa) {
         try {
             Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
         } catch {}
+        try {
+            $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+            if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+                Import-Certificate -FilePath $publicCa -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
+            }
+        } catch {}
         $trusted = [bool]((Test-Path -LiteralPath "Cert:\CurrentUser\Root\$thumb") -or (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$thumb"))
         return [pscustomobject]@{ Trusted = $trusted; NewlyInstalled = $trusted }
     } finally {
         $certificate.Dispose()
+    }
+}
+
+function Clear-ServerBrowserNotSecure([bool] $NewlyInstalled) {
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return }
+    # Reuse the verified surgical ssl_cert_decisions helper from windows-ca-installer.cmd.
+    $tplPath = Join-Path $PSScriptRoot 'windows-ca-installer.cmd'
+    if (!(Test-Path -LiteralPath $tplPath -PathType Leaf)) { return }
+    try {
+        $rawTpl = [IO.File]::ReadAllText($tplPath, [Text.Encoding]::UTF8)
+        $marker = '# GIAOBAN_CA_POWERSHELL'
+        $payload = $rawTpl.Substring($rawTpl.LastIndexOf($marker) + $marker.Length)
+        $ast = [Management.Automation.Language.Parser]::ParseInput($payload, [ref]$null, [ref]$null)
+        foreach ($fn in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Find-JsonObjectEnd','Remove-GiaoBanSslDecision','Clear-GiaoBanChromiumExceptions' }, $false)) {
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+    } catch { return }
+
+    $userDataRoots = @(
+        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'),
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data'),
+        (Join-Path $env:LOCALAPPDATA 'CocCoc\Browser\User Data'),
+        (Join-Path $env:LOCALAPPDATA 'BraveSoftware\Brave-Browser\User Data')
+    )
+    $hasStaleDecision = $false
+    foreach ($root in $userDataRoots) {
+        if (!(Test-Path -LiteralPath $root -PathType Container)) { continue }
+        foreach ($dir in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' }) {
+            $pref = Join-Path $dir.FullName 'Preferences'
+            if (!(Test-Path -LiteralPath $pref -PathType Leaf)) { continue }
+            try {
+                $content = [IO.File]::ReadAllText($pref, [Text.Encoding]::UTF8)
+                if ($content -match '"ssl_cert_decisions"' -and $content -match 'giaoban-ttytbinhlong\.local|giaoban\.ttytbinhlong\.internal') {
+                    $hasStaleDecision = $true
+                    break
+                }
+            } catch {}
+        }
+        if ($hasStaleDecision) { break }
+    }
+    $runningBrowser = [bool](Get-Process -Name chrome, msedge, brave, browser -ErrorAction SilentlyContinue)
+    if ($hasStaleDecision -or ($NewlyInstalled -and $runningBrowser)) {
+        Write-Host ''
+        $clean = Clear-GiaoBanChromiumExceptions
+        if ($clean.CleanedProfiles -gt 0 -or $clean.Restarted) {
+            Write-Host '  ✓  Đã xóa trạng thái "Không bảo mật" cũ và làm mới trình duyệt.' -ForegroundColor Green
+        }
     }
 }
 
@@ -300,11 +353,9 @@ function Open-RestoredReport {
     $deviceTrust = Export-OperationsDeviceTrust $restore
     Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG' -Compact
     Write-RestoreNetworkSummary $network $env:GIAOBAN_DATA_DIR $url $deviceTrust $caTrust.Trusted
-    if ($caTrust.NewlyInstalled) {
-        Write-Host ''
-        Write-Host '  Lưu ý: Chứng chỉ CA vừa được cài mới cho máy này. Nếu Chrome/Edge đang mở sẵn' -ForegroundColor Yellow
-        Write-Host '  và vẫn báo "Không bảo mật", hãy đóng TOÀN BỘ cửa sổ trình duyệt rồi mở lại.' -ForegroundColor Yellow
-    } elseif (!$caTrust.Trusted) {
+    if ($caTrust.Trusted) {
+        Clear-ServerBrowserNotSecure $caTrust.NewlyInstalled
+    } else {
         Write-Host ''
         Write-Host "  Cảnh báo: Chưa cài được CA vào Windows. Chạy $deviceTrust\Cai chung chi Giao ban.cmd" -ForegroundColor Yellow
     }

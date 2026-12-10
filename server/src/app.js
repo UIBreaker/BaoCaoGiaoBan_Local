@@ -52,14 +52,16 @@ function readLanCa() {
 }
 
 function readWindowsCaInstaller(ca) {
+  const templatePath = path.resolve(__dirname, '../../lan-trial/windows-ca-installer.cmd');
+  if (fs.existsSync(templatePath)) {
+    return fs.readFileSync(templatePath, 'utf8')
+      .replace(/__GIAOBAN_CA_BASE64__/g, ca.raw.toString('base64'))
+      .replace(/__GIAOBAN_CA_SHA256__/g, ca.sha256)
+      .replace(/\r?\n/g, '\r\n');
+  }
   const prebuilt = path.join(ca.root, `chung-chi-thiet-bi-${ca.sha256.slice(0, 12)}`, 'Cai chung chi Giao ban.cmd');
   if (fs.existsSync(prebuilt)) return fs.readFileSync(prebuilt, 'utf8');
-  const templatePath = path.resolve(__dirname, '../../lan-trial/windows-ca-installer.cmd');
-  if (!fs.existsSync(templatePath)) return null;
-  return fs.readFileSync(templatePath, 'utf8')
-    .replace(/__GIAOBAN_CA_BASE64__/g, ca.raw.toString('base64'))
-    .replace(/__GIAOBAN_CA_SHA256__/g, ca.sha256)
-    .replace(/\r?\n/g, '\r\n');
+  return null;
 }
 
 function readMobileProfile(ca) {

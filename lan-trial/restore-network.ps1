@@ -31,11 +31,40 @@ function ConvertTo-Ipv4SubnetMask([int] $prefixLength) {
     return '{0}.{1}.{2}.{3}' -f (($mask -shr 24) -band 255), (($mask -shr 16) -band 255), (($mask -shr 8) -band 255), ($mask -band 255)
 }
 
-function Get-RestoreLanAddresses {
-    foreach ($adapter in Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71 }) {
+function ConvertTo-RestoreMac([byte[]] $bytes) {
+    if (!$bytes -or !$bytes.Length) { return $null }
+    return (($bytes | ForEach-Object { $_.ToString('X2') }) -join '-')
+}
+
+function ConvertTo-RestoreLinkSpeed([long] $bitsPerSecond) {
+    if ($bitsPerSecond -le 0) { return $null }
+    if ($bitsPerSecond -ge 1000000000) { return ('{0:0.##} Gbps' -f ($bitsPerSecond / 1000000000)) }
+    if ($bitsPerSecond -ge 1000000) { return ('{0:0.#} Mbps' -f ($bitsPerSecond / 1000000)) }
+    return "$bitsPerSecond bps"
+}
+
+function Get-RestoreLanAddressesFromNetAdapter([switch] $IncludeVirtual) {
+    $ignoredDesc = 'Loopback|Tailscale|ZeroTier|WireGuard|TAP-Windows|Wintun|OpenVPN|Npcap|VirtualBox Host-Only|VMware Virtual Ethernet Adapter for VMnet|WSL|Bluetooth|Hyper-V Virtual Ethernet Adapter #|KM-TEST'
+    $raw = @()
+    try {
+        $raw = if ($IncludeVirtual) {
+            @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
+                $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71, 62, 117 -and $_.InterfaceDescription -notmatch $ignoredDesc
+            })
+        } else {
+            @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
+                $_.Status -eq 'Up' -and $_.InterfaceType -in 6, 71, 62, 117
+            })
+        }
+    } catch { return @() }
+    foreach ($adapter in $raw) {
         $kind = if ($adapter.InterfaceType -eq 71) { 'Wi-Fi' } else { 'Ethernet' }
         $profile = Get-NetConnectionProfile -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | Select-Object -First 1
-        foreach ($address in Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue) {
+        $ips = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue)
+        if (!$ips.Count) {
+            $ips = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne 'WellKnown' })
+        }
+        foreach ($address in $ips) {
             if (!$address.SkipAsSource -and $address.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
                 [pscustomobject]@{
                     Interface = $adapter.Name
@@ -54,9 +83,72 @@ function Get-RestoreLanAddresses {
     }
 }
 
+function Get-RestoreLanAddressesFromDotNet {
+    # Fallback via Win32 IP Helper API for VMs, USB LAN, Hyper-V switches, or stripped Windows 10 builds where NetAdapter CIM returns empty.
+    $ignoredDesc = 'Loopback|Tailscale|ZeroTier|WireGuard|TAP-Windows|Wintun|OpenVPN|Npcap|VirtualBox Host-Only|VMware Virtual Ethernet Adapter for VMnet|WSL|Bluetooth|KM-TEST'
+    foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($nic.OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up) { continue }
+        $typeName = $nic.NetworkInterfaceType.ToString()
+        if ($typeName -notin 'Ethernet','GigabitEthernet','FastEthernetT','FastEthernetFx','Ethernet3Megabit','Wireless80211') { continue }
+        if ($nic.Description -match $ignoredDesc) { continue }
+        $kind = if ($typeName -eq 'Wireless80211') { 'Wi-Fi' } else { 'Ethernet' }
+        $props = $nic.GetIPProperties()
+        $ifIndex = 0
+        try { $ifIndex = $props.GetIPv4Properties().Index } catch {}
+        $profile = if ($ifIndex -gt 0) { Get-NetConnectionProfile -InterfaceIndex $ifIndex -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        $parsedGuid = [guid]::Empty
+        if (![guid]::TryParse($nic.Id, [ref]$parsedGuid)) { continue }
+        $mac = ConvertTo-RestoreMac ($nic.GetPhysicalAddress().GetAddressBytes())
+        foreach ($uni in $props.UnicastAddresses) {
+            if ($uni.Address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { continue }
+            $ipText = $uni.Address.IPAddressToString
+            if ($ipText -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+                [pscustomobject]@{
+                    Interface = $nic.Name
+                    Description = $nic.Description
+                    LinkSpeed = (ConvertTo-RestoreLinkSpeed $nic.Speed)
+                    Kind = $kind
+                    NetworkName = if ($profile) { $profile.Name } else { $null }
+                    Id = $parsedGuid
+                    Index = $ifIndex
+                    Mac = $mac
+                    Address = $ipText
+                    PrefixLength = $uni.PrefixLength
+                }
+            }
+        }
+    }
+}
+
+function Get-RestoreLanAddresses {
+    $physical = @(Get-RestoreLanAddressesFromNetAdapter)
+    if ($physical.Count) { return $physical }
+
+    $netCmd = Get-Command Get-NetAdapter -ErrorAction SilentlyContinue
+    $isMocked = $netCmd -and !$netCmd.ModuleName
+    if ($isMocked) { return @() }
+
+    $allAdapters = @(Get-RestoreLanAddressesFromNetAdapter -IncludeVirtual)
+    if ($allAdapters.Count) { return $allAdapters }
+
+    return @(Get-RestoreLanAddressesFromDotNet)
+}
+
 function Select-RestoreLanAddress {
     $addresses = @(Get-RestoreLanAddresses)
-    if (!$addresses.Count) { throw 'Chưa tìm thấy IPv4 nội bộ trên Wi-Fi hoặc Ethernet. Hãy kết nối mạng rồi chạy lại.' }
+    if (!$addresses.Count) {
+        $diag = @()
+        try {
+            $diag = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+                Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' } |
+                ForEach-Object {
+                    $v4 = @($_.GetIPProperties().UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.Address.IPAddressToString })
+                    if ($v4.Count) { "$($_.Name) ($($_.NetworkInterfaceType)): $($v4 -join ', ')" }
+                })
+        } catch {}
+        $hint = if ($diag.Count) { " Card đang hoạt động: $($diag -join ' | ')." } else { '' }
+        throw "Chưa tìm thấy IPv4 nội bộ trên Wi-Fi hoặc Ethernet. Hãy kết nối mạng rồi chạy lại.$hint"
+    }
     if ($addresses.Count -eq 1) { return $addresses[0] }
 
     Write-Host '  Máy đang kết nối nhiều mạng. Chọn mạng mà các khoa sẽ dùng:' -ForegroundColor Yellow

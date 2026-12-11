@@ -26,7 +26,10 @@ const https = require('node:https');
 const { readFileSync } = require('node:fs');
 const { X509Certificate } = require('node:crypto');
 const ca = new X509Certificate(readFileSync(require('node:path').join(process.env.GIAOBAN_DATA_DIR, 'giao-ban-lan-ca.cer'))).toString();
-const request = https.get(process.argv[1], { ca, agent: false, rejectUnauthorized: true, timeout: 15000 }, response => {
+const directIp = process.argv[2];
+const options = { ca, agent: false, rejectUnauthorized: true, timeout: 15000 };
+if (directIp) options.lookup = (host, opts, cb) => opts && opts.all ? cb(null, [{ address: directIp, family: 4 }]) : cb(null, directIp, 4);
+const request = https.get(process.argv[1], options, response => {
   response.resume();
   if (response.statusCode !== 200) {
     console.error('HTTPS status:', response.statusCode);
@@ -347,12 +350,35 @@ function Open-RestoredReport {
     Write-GiaoBanDone 'MySQL, HTTPS và tên miền .local đã sẵn sàng' ((Get-Date) - $started)
     Write-GiaoBanStep 3 4 'Kiểm tra HTTPS và MySQL' -Compact
     $url = 'https://giaoban-ttytbinhlong.local/'
-    $result = Invoke-GiaoBanProcess $node @('-e',$probe,($url + 'api/health')) $restore $uiLog 'Healthcheck App + MySQL'
-    if ($result.ExitCode -ne 0) { throw "Kiểm tra kết nối $url thất bại. Xem nhật ký trong $env:GIAOBAN_DATA_DIR\logs." }
+    $openUrl = $url
+    $localMdnsUnsupported = $false
+    $result = Invoke-GiaoBanProcess $node @('-e',$probe,($url + 'api/health')) $restore $uiLog 'Healthcheck App + MySQL (.local)'
+    if ($result.ExitCode -ne 0) {
+        $errDetail = ($result.ErrorOutput -replace '\s+', ' ').Trim()
+        # Windows 10 pre-1803 lacks a built-in OS .local mDNS client even though the server broadcasts mDNS to the LAN.
+        if ($errDetail -match 'ENOTFOUND|EAI_AGAIN') {
+            $namedDirect = Invoke-GiaoBanProcess $node @('-e',$probe,($url + 'api/health'),$ip) $restore $uiLog "Healthcheck HTTPS 443 trực tiếp ($ip)"
+            $ipDirect = Invoke-GiaoBanProcess $node @('-e',$probe,"https://${ip}:${webPort}/api/health") $restore $uiLog "Healthcheck HTTPS ${webPort} ($ip)"
+            if ($namedDirect.ExitCode -ne 0 -or $ipDirect.ExitCode -ne 0) {
+                $detail2 = (($namedDirect.ErrorOutput + ' ' + $ipDirect.ErrorOutput) -replace '\s+', ' ').Trim()
+                throw "Kiểm tra kết nối trực tiếp trên $ip thất bại ($detail2). Xem nhật ký trong $env:GIAOBAN_DATA_DIR\logs."
+            }
+            $localMdnsUnsupported = $true
+            $openUrl = "https://${ip}:${webPort}/"
+        } else {
+            throw "Kiểm tra kết nối $url thất bại ($errDetail). Xem nhật ký trong $env:GIAOBAN_DATA_DIR\logs."
+        }
+    }
     Write-GiaoBanStep 4 4 'Xuất bộ chứng chỉ và mở trình duyệt' -Compact
     $deviceTrust = Export-OperationsDeviceTrust $restore
     Write-GiaoBanComplete 'GIAO BAN ĐÃ SẴN SÀNG' -Compact
     Write-RestoreNetworkSummary $network $env:GIAOBAN_DATA_DIR $url $deviceTrust $caTrust.Trusted
+    if ($localMdnsUnsupported) {
+        Write-Host ''
+        Write-Host '  Lưu ý: Windows 10 bản cũ trên máy chủ này chưa tự phân giải tên .local.' -ForegroundColor Yellow
+        Write-Host "  Máy chủ sẽ mở bằng $openUrl — các máy khoa Windows 10 mới/11 & điện thoại" -ForegroundColor Gray
+        Write-Host "  vẫn truy cập bình thường qua $url (hoặc $openUrl)." -ForegroundColor Gray
+    }
     if ($caTrust.Trusted) {
         Clear-ServerBrowserNotSecure $caTrust.NewlyInstalled
     } else {
@@ -360,7 +386,7 @@ function Open-RestoredReport {
         Write-Host "  Cảnh báo: Chưa cài được CA vào Windows. Chạy $deviceTrust\Cai chung chi Giao ban.cmd" -ForegroundColor Yellow
     }
     Start-RestoreTray
-    Start-Process $url
+    Start-Process $openUrl
     Write-Host ''
     Write-Host '  Dịch vụ chạy nền sau khi đóng cửa sổ này. Nhấp phải logo Giao ban cạnh đồng hồ để tắt.' -ForegroundColor Gray
 }

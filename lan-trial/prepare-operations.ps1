@@ -53,8 +53,40 @@ function Find-OperationsNode([string] $project) {
     }
 }
 
+function Expand-OperationsZipDotNet([string] $zip, [string] $stage, [string] $label) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $root = [IO.Path]::GetFullPath($stage).TrimEnd('\')
+    $started = Get-Date
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $count = 0
+        foreach ($entry in $archive.Entries) {
+            $count++
+            if (($count % 40) -eq 0 -and (Get-Command Write-GiaoBanActivity -ErrorAction SilentlyContinue)) {
+                Write-GiaoBanActivity $label $started
+            }
+            $normalized = $entry.FullName.Replace('\', '/')
+            $slash = $normalized.IndexOf('/')
+            if ($slash -lt 0 -or $slash -eq ($normalized.Length - 1)) { continue }
+            $relative = $normalized.Substring($slash + 1)
+            if (!$relative -or $relative.EndsWith('/') -or $relative -match '(^|/)\.\.(/|$)') { continue }
+            $target = [IO.Path]::GetFullPath((Join-Path $root $relative))
+            if (!$target.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Đường dẫn trong gói ZIP không hợp lệ.' }
+            [void][IO.Directory]::CreateDirectory((Split-Path $target -Parent))
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+        }
+        if (Get-Command Write-GiaoBanDone -ErrorAction SilentlyContinue) {
+            Write-GiaoBanDone $label ((Get-Date) - $started) $false
+        }
+    } finally {
+        if (Get-Command Clear-GiaoBanActivity -ErrorAction SilentlyContinue) { Clear-GiaoBanActivity }
+        $archive.Dispose()
+    }
+}
+
 function Get-OperationsZip([string] $project, [string] $package, [string] $url, [string] $sha256, [string] $entryPoint) {
     if ($package -notmatch '^[a-z0-9][a-z0-9.-]+$') { throw 'Tên gói cài đặt không hợp lệ.' }
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
     $folder = [IO.Path]::GetFullPath((Join-Path $project '.lan-trial'))
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     $zip = Join-Path $folder "$package.zip"
@@ -79,13 +111,20 @@ function Get-OperationsZip([string] $project, [string] $package, [string] $url, 
     $stage = Join-Path $folder "$package-unpack-$id"
     New-Item -ItemType Directory -Path $stage | Out-Null
     $extractLog = Join-Path $folder 'setup-extract.log'
-    if (Get-Command Invoke-GiaoBanProcess -ErrorAction SilentlyContinue) {
-        $extract = Invoke-GiaoBanProcess 'tar.exe' @('-xf', $zip, '-C', $stage, '--strip-components', '1') $folder $extractLog "Giải nén gói $package"
-        $extractCode = $extract.ExitCode
+    $tar = Get-Command 'tar.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($tar) {
+        if (Get-Command Invoke-GiaoBanProcess -ErrorAction SilentlyContinue) {
+            $extract = Invoke-GiaoBanProcess $tar.Source @('-xf', $zip, '-C', $stage, '--strip-components', '1') $folder $extractLog "Giải nén gói $package"
+            $extractCode = $extract.ExitCode
+        } else {
+            Write-Host '  Đang giải nén thành phần cài đặt...' -ForegroundColor Gray
+            & $tar.Source -xf $zip -C $stage --strip-components 1
+            $extractCode = $LASTEXITCODE
+        }
     } else {
-        Write-Host '  Đang giải nén thành phần cài đặt...' -ForegroundColor Gray
-        & tar.exe -xf $zip -C $stage --strip-components 1
-        $extractCode = $LASTEXITCODE
+        # Older Windows 10 builds (<1803 / LTSC 2016) do not ship tar.exe; fall back to .NET ZipFile.
+        Expand-OperationsZipDotNet $zip $stage "Giải nén gói $package"
+        $extractCode = 0
     }
     $executable = Join-Path $stage $entryPoint
     if ($extractCode -ne 0 -or !(Test-Path -LiteralPath $executable -PathType Leaf)) {

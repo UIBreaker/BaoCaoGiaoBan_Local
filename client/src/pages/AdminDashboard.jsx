@@ -1,6 +1,6 @@
 import { yesterdayInVietnam } from '../utils/vietnamDate';
 import React, { useState, useEffect, useRef, useContext, useCallback, lazy, Suspense } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import { 
   FaSignOutAlt, 
@@ -8,23 +8,31 @@ import {
   FaChevronLeft,
   FaChevronRight,
   FaBars,
-  FaSpinner, 
-  FaTable,
   FaClipboardList,
-  FaWpforms,
+  FaClock,
+  FaKey,
   FaUsers,
   FaDatabase,
   FaUserShield,
-  FaUserMd,
   FaChartLine,
   FaHistory,
   FaRocket,
   FaLock,
   FaFolderOpen,
-  FaTrashAlt
+  FaTrashAlt,
+  FaHospital
 } from 'react-icons/fa';
+import { getAllowedAdminTabs, hasPermission } from '../utils/permissions';
+import UserAvatar from '../components/common/UserAvatar';
+import './adminDashboard.css';
 import reportService from '../services/reportService';
+import staffService from '../services/staffService';
 import systemUserService from '../services/systemUserService';
+import {
+  hydrateOvertimeEntry,
+  serializeOvertimeEntries,
+  evaluateOvertimeRows
+} from '../utils/overtimeUtils';
 import MedicalPrintView from '../components/common/MedicalPrintView';
 import Footer from '../components/common/Footer';
 import AdminReportDetailModal from '../components/admin/modals/AdminReportDetailModal';
@@ -46,7 +54,8 @@ const AnalyticsTab = lazy(() => import('../components/admin/tabs/AnalyticsTab'))
 const StaffTab = lazy(() => import('../components/admin/tabs/StaffTab'));
 const DatabaseTab = lazy(() => import('../components/admin/tabs/DatabaseTab'));
 const AccountsTab = lazy(() => import('../components/admin/tabs/AccountsTab'));
-const CustomFormsTab = lazy(() => import('../components/admin/tabs/CustomFormsTab'));
+const PermissionsTab = lazy(() => import('../components/admin/tabs/PermissionsTab'));
+const OvertimePage = lazy(() => import('./OvertimePage'));
 
 const DEPARTMENT_NAMES = {
   lck: 'Khoa Liên Chuyên Khoa',
@@ -74,13 +83,51 @@ const TabLoadingFallback = () => (
 const AdminDashboard = () => {
   const { user, logout } = useContext(AuthContext);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   
-  // Active Tab State: 'reports' | 'staff' | 'database' | 'accounts'
-  const [activeTab, setActiveTab] = useState('reports');
+  const allowedTabs = getAllowedAdminTabs(user);
+  const canTab = (tabKey) => user?.role === 'admin' || allowedTabs.includes(tabKey);
+  const isAdminUser = user?.role === 'admin';
+  const canLockReports = hasPermission(user, 'admin_reports', 'edit');
+  const canPresent = hasPermission(user, 'admin_presentation', 'view');
+  const canOpenDeptReport = hasPermission(user, 'department_report', 'view');
+
+  // Active Tab State (respects ?tab=... deep link when permitted)
+  const [activeTab, setActiveTab] = useState(() => {
+    const requested = searchParams.get('tab');
+    if (requested && (user?.role === 'admin' || allowedTabs.includes(requested))) {
+      return requested;
+    }
+    return user?.role === 'admin' || allowedTabs.includes('reports')
+      ? 'reports'
+      : (allowedTabs[0] || 'reports');
+  });
   const [accountRequestCount, setAccountRequestCount] = useState(0);
   const accountRequestSequence = useRef(0);
 
+  useEffect(() => {
+    const requested = searchParams.get('tab');
+    if (requested && requested !== activeTab && (user?.role === 'admin' || allowedTabs.includes(requested))) {
+      setActiveTab(requested);
+    }
+  }, [searchParams, allowedTabs, user?.role]);
+
+  useEffect(() => {
+    if (user?.role !== 'admin' && allowedTabs.length > 0 && !allowedTabs.includes(activeTab)) {
+      setActiveTab(allowedTabs[0]);
+    }
+  }, [activeTab, allowedTabs, user?.role]);
+
+  const selectTab = useCallback((tabKey) => {
+    setActiveTab(tabKey);
+    setMobileDrawerOpen(false);
+    if (searchParams.get('tab')) {
+      setSearchParams({ tab: tabKey }, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
   const refreshAccountRequests = useCallback(async (signal) => {
+    if (!hasPermission(user, 'admin_accounts', 'view')) return;
     const request = ++accountRequestSequence.current;
     try {
       const count = await systemUserService.getAccountRequestCount(signal);
@@ -90,7 +137,7 @@ const AdminDashboard = () => {
     } catch {
       // Keep the last known status until the next refresh.
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -191,6 +238,8 @@ const AdminDashboard = () => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showVersionManageModal, setShowVersionManageModal] = useState(false);
+  const [hospitalStaff, setHospitalStaff] = useState([]);
+  const [modalOvertimeUsage, setModalOvertimeUsage] = useState({});
 
   // Move Report Modal State
   const [dashboardMoveModal, setDashboardMoveModal] = useState({
@@ -376,7 +425,14 @@ const AdminDashboard = () => {
     setShowDeleteConfirm(false);
 
     try {
-      const res = await reportService.getReport(deptCode, targetDate);
+      const [res, staffRes, usageRes] = await Promise.all([
+        reportService.getReport(deptCode, targetDate),
+        staffService.getAllStaff().catch(() => null),
+        reportService.getOvertimeUsage(targetDate, deptCode, targetDate).catch(() => null)
+      ]);
+      const staffDir = (staffRes?.success && Array.isArray(staffRes.data)) ? staffRes.data : hospitalStaff;
+      if (staffRes?.success && Array.isArray(staffRes.data)) setHospitalStaff(staffRes.data);
+      setModalOvertimeUsage(usageRes?.success ? (usageRes.data?.usageByPersonKey || {}) : {});
       if (res && res.data) {
         const r = res.data;
         setHasReport(true);
@@ -390,6 +446,14 @@ const AdminDashboard = () => {
             overtime = [];
           }
         }
+        const hydratedOvertime = Array.isArray(overtime)
+          ? overtime.map(item => hydrateOvertimeEntry(item, {
+              reportDate: r.report_date || targetDate,
+              defaultDepartmentCode: deptCode,
+              defaultDepartmentName: DEPARTMENT_NAMES[deptCode] || deptCode,
+              staffDirectory: staffDir
+            }))
+          : [];
 
         let rawData = {};
         if (r.report_data) {
@@ -404,7 +468,7 @@ const AdminDashboard = () => {
           reportDate: r.report_date || targetDate,
           doctorName: r.doctor_name || '',
           nurseName: r.nurse_name || '',
-          overtimeStaff: Array.isArray(overtime) ? overtime : [],
+          overtimeStaff: hydratedOvertime,
           room: r.room || '',
           shiftTime: r.shift_time || '24/24'
         });
@@ -666,16 +730,34 @@ const AdminDashboard = () => {
       setLockedAction('sửa số liệu');
       return;
     }
+    const targetSaveDate = modalReportDate || date;
+    const overtimeCheck = evaluateOvertimeRows(
+      editHeader.overtimeStaff || [],
+      modalOvertimeUsage,
+      hospitalStaff,
+      { reportDate: targetSaveDate }
+    );
+    if (overtimeCheck.fieldErrors.length > 0) {
+      alert(overtimeCheck.fieldErrors.join('\n'));
+      return;
+    }
+
     setSaving(true);
     setSaveSuccess('');
 
     try {
+      const serializedOvertime = serializeOvertimeEntries(editHeader.overtimeStaff || [], {
+        reportDate: targetSaveDate,
+        defaultDepartmentCode: modalDept.departmentCode,
+        defaultDepartmentName: modalDept.departmentName || DEPARTMENT_NAMES[modalDept.departmentCode] || modalDept.departmentCode,
+        staffDirectory: hospitalStaff
+      });
       const payload = {
         departmentCode: modalDept.departmentCode,
-        reportDate: modalReportDate || date,
+        reportDate: targetSaveDate,
         doctorName: editHeader.doctorName,
         nurseName: editHeader.nurseName,
-        overtimeStaff: editHeader.overtimeStaff || [],
+        overtimeStaff: serializedOvertime,
         room: editHeader.room,
         shiftTime: editHeader.shiftTime || '24/24',
         reportData: editReportData,
@@ -740,557 +822,144 @@ const AdminDashboard = () => {
     return { code, name: DEPARTMENT_NAMES[code], submitted: report?.status === 'submitted' };
   });
 
+  const navSections = [
+    {
+      label: 'Giao ban & Báo cáo',
+      items: [
+        { key: 'reports', label: 'Báo Cáo Giao Ban', Icon: FaClipboardList, badge: `${submittedCount}/12` },
+        { key: 'history', label: 'Lịch Sử Nộp Báo Cáo', Icon: FaHistory },
+        { key: 'overtime', label: 'Trực Thêm Giờ / Tăng Cường', Icon: FaClock },
+        { key: 'analytics', label: 'Số Liệu Thống Kê', Icon: FaChartLine },
+        { key: 'data_archive', label: 'Tổng Hợp Dữ Liệu', Icon: FaFolderOpen },
+        { key: 'archive_trash', label: 'Thùng Rác Dữ Liệu', Icon: FaTrashAlt }
+      ]
+    },
+    {
+      label: 'Hệ thống & Quản trị',
+      items: [
+        { key: 'permissions', label: 'Phân Quyền Chi Tiết', Icon: FaKey },
+        { key: 'staff', label: 'Quản Lý Nhân Sự', Icon: FaUsers },
+        { key: 'database', label: 'Quản Trị CSDL & Logs', Icon: FaDatabase },
+        { key: 'accounts', label: 'Quản Lý Tài Khoản', Icon: FaUserShield, alertDot: accountRequestCount > 0 }
+      ]
+    }
+  ]
+    .map(section => ({ ...section, items: section.items.filter(item => canTab(item.key)) }))
+    .filter(section => section.items.length > 0);
+
   return (
-    <div style={{
-      display: 'flex',
-      minHeight: '100vh',
-      backgroundColor: '#F8FAFC',
-      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
-    }}>
+    <div className={`admin-shell${isSidebarCollapsed ? ' is-collapsed' : ''}`}>
       {/* Mobile Backdrop Overlay */}
       {mobileDrawerOpen && (
         <div className="admin-backdrop-overlay" onClick={() => setMobileDrawerOpen(false)} />
       )}
       
-      {/* ================= 1. LEFT SIDEBAR (Collapsible Dark Navy Gradient) ================= */}
-      <aside id="admin-navigation" aria-label="Điều hướng quản trị" className={`admin-sidebar-drawer ${mobileDrawerOpen ? 'open' : ''}`} style={{
-        width: isSidebarCollapsed ? '72px' : '240px',
-        minWidth: isSidebarCollapsed ? '72px' : '240px',
-        transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
-        background: 'linear-gradient(180deg, #0A192F 0%, #0F2C59 55%, #0A2540 100%)',
-        color: '#FFFFFF',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        padding: isSidebarCollapsed ? '1.25rem 0.5rem' : '1.25rem 0.85rem',
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        height: '100vh',
-        boxSizing: 'border-box',
-        boxShadow: '4px 0 24px rgba(0, 0, 0, 0.15)',
-        zIndex: 100,
-        overflowY: 'auto',
-        overflowX: 'hidden'
-      }}>
-        {/* Top: Hospital Logo & Collapse Toggle */}
-        <div>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: isSidebarCollapsed ? 'center' : 'space-between',
-            marginBottom: '1.5rem',
-            position: 'relative'
-          }}>
-            <div style={{
-              width: isSidebarCollapsed ? '42px' : '58px',
-              height: isSidebarCollapsed ? '42px' : '58px',
-              borderRadius: '50%',
-              backgroundColor: '#FFFFFF',
-              padding: isSidebarCollapsed ? '5px' : '8px',
-              boxShadow: '0 4px 15px rgba(255, 255, 255, 0.25), 0 0 0 2px rgba(255, 255, 255, 0.9)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: isSidebarCollapsed ? '0 auto' : '0',
-              transition: 'all 0.25s ease',
-              flexShrink: 0
-            }}>
-              <img 
-                src="/logo.png" 
-                alt="Logo TTYT Bình Long" 
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }} 
-              />
+      {/* ================= 1. LEFT SIDEBAR (Smooth Collapsible Navy) ================= */}
+      <aside
+        id="admin-navigation"
+        aria-label="Điều hướng quản trị"
+        className={`admin-sidebar admin-sidebar-drawer ${mobileDrawerOpen ? 'open' : ''}`}
+      >
+        {/* Top: Hospital Crest & Smooth Collapse Toggle */}
+        <div className="admin-sidebar-top">
+          <div className="admin-sidebar-brand">
+            <div className="admin-sidebar-crest">
+              <img src="/logo.png" alt="Logo TTYT Bình Long" />
             </div>
-
-            <button type="button" className="drawer-close" ref={closeMenuButton}
-              onClick={() => setMobileDrawerOpen(false)} aria-label="Đóng menu điều hướng">×</button>
-            {/* In-sidebar Collapse button */}
-            {!isSidebarCollapsed && (
-              <button
-                type="button"
-                className="desktop-sidebar-toggle"
-                onClick={toggleSidebar}
-                style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                  border: '1px solid rgba(255, 255, 255, 0.2)',
-                  borderRadius: '8px',
-                  color: '#FFFFFF',
-                  width: '30px',
-                  height: '30px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '0.82rem',
-                  transition: 'all 0.15s ease'
-                }}
-                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.22)'}
-                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.12)'}
-                title="Thu gọn menu điều hướng (Mở rộng dashboard)"
-              >
-                <FaChevronLeft />
-              </button>
-            )}
+            <div className="admin-sidebar-brand-copy">
+              <div className="admin-sidebar-brand-title">TTYT BÌNH LONG</div>
+              <div className="admin-sidebar-brand-sub">Cổng Quản Trị Giao Ban</div>
+            </div>
           </div>
 
-          {isSidebarCollapsed && (
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-              <button
-                type="button"
-                className="desktop-sidebar-toggle"
-                onClick={toggleSidebar}
-                style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                  border: '1px solid rgba(255, 255, 255, 0.25)',
-                  borderRadius: '8px',
-                  color: '#FFFFFF',
-                  width: '32px',
-                  height: '32px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  fontSize: '0.85rem'
-                }}
-                title="Mở rộng menu điều hướng"
-              >
-                <FaChevronRight />
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            className="drawer-close"
+            ref={closeMenuButton}
+            onClick={() => setMobileDrawerOpen(false)}
+            aria-label="Đóng menu điều hướng"
+          >
+            ×
+          </button>
 
-          {/* Navigation Menu List */}
-          <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-            {/* Item 1: Báo Cáo Giao Ban */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('reports'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'space-between',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'reports' ? '#2563EB' : 'transparent',
-                color: activeTab === 'reports' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'reports' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'reports' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Báo Cáo Giao Ban' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'reports') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'reports') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <FaClipboardList style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-                {!isSidebarCollapsed && <span>Báo Cáo Giao Ban</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <span style={{
-                  backgroundColor: activeTab === 'reports' ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.1)',
-                  color: '#FFFFFF',
-                  padding: '2px 7px',
-                  borderRadius: '10px',
-                  fontSize: '0.72rem',
-                  fontWeight: '800'
-                }}>
-                  {statusList.filter(s => s.status === 'submitted').length}/12
-                </span>
-              )}
-            </button>
-
-            {/* Item 2: Lịch Sử Nộp Báo Cáo */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('history'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'history' ? '#2563EB' : 'transparent',
-                color: activeTab === 'history' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'history' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'history' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Lịch Sử Nộp Báo Cáo' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'history') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'history') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaHistory style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Lịch Sử Nộp Báo Cáo</span>}
-            </button>
-
-            {/* Item: Tổng Hợp Dữ Liệu & Kho Lưu Trữ */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('data_archive'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'data_archive' ? '#2563EB' : 'transparent',
-                color: activeTab === 'data_archive' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'data_archive' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'data_archive' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Tổng Hợp Dữ Liệu' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'data_archive') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'data_archive') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaFolderOpen style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Tổng Hợp Dữ Liệu</span>}
-            </button>
-
-            {/* Item 3: Số Liệu Thống Kê & Biểu Đồ */}
-            <button type="button" onClick={() => { setActiveTab('archive_trash'); setMobileDrawerOpen(false); }}
-              title={isSidebarCollapsed ? 'Thùng Rác Dữ liệu' : undefined}
-              style={{ display: 'flex', alignItems: 'center', justifyContent: isSidebarCollapsed ? 'center' : 'flex-start', gap: '0.65rem', padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem', borderRadius: '10px', border: 'none', width: '100%', backgroundColor: activeTab === 'archive_trash' ? '#2563EB' : 'transparent', color: activeTab === 'archive_trash' ? '#FFFFFF' : '#94A3B8', cursor: 'pointer', fontWeight: activeTab === 'archive_trash' ? '800' : '600', fontSize: '0.86rem', textAlign: 'left', transition: 'background-color .18s ease, color .18s ease, transform .18s ease', boxShadow: activeTab === 'archive_trash' ? '0 4px 12px rgba(37,99,235,.4)' : 'none' }}
-              onMouseEnter={(event) => { if (activeTab !== 'archive_trash') { event.currentTarget.style.backgroundColor = 'rgba(255,255,255,.08)'; event.currentTarget.style.color = '#FFFFFF'; } }}
-              onMouseLeave={(event) => { if (activeTab !== 'archive_trash') { event.currentTarget.style.backgroundColor = 'transparent'; event.currentTarget.style.color = '#94A3B8'; } }}>
-              <FaTrashAlt style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Thùng Rác Dữ liệu</span>}
-            </button>
-
-            {/* Item 3: Số Liệu Thống Kê & Biểu Đồ */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('analytics'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'analytics' ? '#2563EB' : 'transparent',
-                color: activeTab === 'analytics' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'analytics' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'analytics' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Số Liệu Thống Kê & Biểu Đồ' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'analytics') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'analytics') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaChartLine style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Số Liệu Thống Kê</span>}
-            </button>
-
-            {/* Item 3: Biểu Mẫu Tùy Chỉnh & Tracker */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('custom_forms'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'custom_forms' ? '#2563EB' : 'transparent',
-                color: activeTab === 'custom_forms' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'custom_forms' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'custom_forms' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Biểu Mẫu Tùy Chỉnh & Tracker' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'custom_forms') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'custom_forms') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaWpforms style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Biểu Mẫu Tùy Chỉnh</span>}
-            </button>
-
-            {/* Item 4: Quản Lý Nhân Sự */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('staff'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'staff' ? '#2563EB' : 'transparent',
-                color: activeTab === 'staff' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'staff' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'staff' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Quản Lý Nhân Sự' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'staff') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'staff') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaUsers style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Quản Lý Nhân Sự</span>}
-            </button>
-
-            {/* Item 5: Quản Trị CSDL & Logs */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('database'); setMobileDrawerOpen(false); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'database' ? '#2563EB' : 'transparent',
-                color: activeTab === 'database' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'database' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'database' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Quản Trị CSDL & Logs' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'database') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'database') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaDatabase style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Quản Trị CSDL & Logs</span>}
-            </button>
-
-            {/* Item 6: Quản Lý Tài Khoản */}
-            <button
-              type="button"
-              onClick={() => { setActiveTab('accounts'); setMobileDrawerOpen(false); }}
-              aria-label={accountRequestCount > 0 ? 'Quản Lý Tài Khoản, có yêu cầu cần xử lý' : 'Quản Lý Tài Khoản'}
-              style={{
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-                gap: '0.65rem',
-                padding: isSidebarCollapsed ? '0.75rem 0' : '0.75rem 0.85rem',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: activeTab === 'accounts' ? '#2563EB' : 'transparent',
-                color: activeTab === 'accounts' ? '#FFFFFF' : '#94A3B8',
-                cursor: 'pointer',
-                fontWeight: activeTab === 'accounts' ? '800' : '600',
-                fontSize: '0.86rem',
-                transition: 'all 0.15s ease',
-                textAlign: 'left',
-                boxShadow: activeTab === 'accounts' ? '0 4px 12px rgba(37, 99, 235, 0.4)' : 'none'
-              }}
-              title={isSidebarCollapsed ? 'Quản Lý Tài Khoản' : undefined}
-              onMouseEnter={(e) => {
-                if (activeTab !== 'accounts') {
-                  e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#FFFFFF';
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (activeTab !== 'accounts') {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                  e.currentTarget.style.color = '#94A3B8';
-                }
-              }}
-            >
-              <FaUserShield style={{ fontSize: isSidebarCollapsed ? '1.15rem' : '0.95rem' }} />
-              {!isSidebarCollapsed && <span>Quản Lý Tài Khoản</span>}
-              {accountRequestCount > 0 && (
-                <span aria-hidden="true" title="Có yêu cầu cần xử lý" style={{
-                  width: 8, height: 8, flexShrink: 0, borderRadius: '50%', backgroundColor: '#EF4444',
-                  ...(isSidebarCollapsed ? { position: 'absolute', top: 8, right: 8 } : { marginLeft: 'auto' })
-                }} />
-              )}
-            </button>
-          </nav>
+          <button
+            type="button"
+            className="desktop-sidebar-toggle admin-collapse-btn"
+            onClick={toggleSidebar}
+            aria-label={isSidebarCollapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+            aria-expanded={!isSidebarCollapsed}
+            title={isSidebarCollapsed ? 'Mở rộng menu điều hướng' : 'Thu gọn menu điều hướng'}
+          >
+            <FaChevronLeft />
+          </button>
         </div>
 
-        {/* Bottom: User Profile Widget */}
-        <div
-          onClick={() => navigate('/profile')}
-          style={{
-            padding: isSidebarCollapsed ? '0.6rem 0.2rem' : '0.75rem',
-            backgroundColor: 'rgba(255, 255, 255, 0.08)',
-            borderRadius: '12px',
-            border: '1px solid rgba(255, 255, 255, 0.16)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-            gap: '0.65rem',
-            cursor: 'pointer',
-            transition: 'all 0.15s ease'
-          }}
-          onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.16)'}
-          onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.08)'}
-          title="Nhấp để xem và quản lý Hồ Sơ Cá Nhân"
-        >
-          <div style={{
-            width: '34px',
-            height: '34px',
-            borderRadius: '50%',
-            backgroundColor: '#FFFFFF',
-            color: '#0F2C59',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: '0.9rem',
-            flexShrink: 0,
-            overflow: 'hidden'
-          }}>
-            {user?.avatar_url ? (
-              user.avatar_url.startsWith('preset_') ? (
-                <span style={{ fontSize: '1.25rem' }}>
-                  {{
-                    preset_doc_m: '👨‍⚕️',
-                    preset_doc_f: '👩‍⚕️',
-                    preset_nurse_m: '🧑‍⚕️',
-                    preset_nurse_f: '👩‍⚕️',
-                    preset_surgeon: '😷',
-                    preset_admin: '🏛️',
-                    preset_tech: '🔬',
-                    preset_hospital: '🏥'
-                  }[user.avatar_url] || '👨‍⚕️'}
-                </span>
-              ) : (
-                <img src={user.avatar_url} alt="Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              )
-            ) : (
-              <FaUserMd />
-            )}
-          </div>
-          {!isSidebarCollapsed && (
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: '0.7rem', color: '#93C5FD' }}>Hồ sơ Admin ⚙️</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: '800', color: '#FFFFFF', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {user?.full_name || user?.username || 'Admin'}
+        {/* Navigation Menu List (Scrollbar hidden, smooth overflow) */}
+        <nav className="admin-sidebar-nav">
+          {navSections.map(section => (
+            <React.Fragment key={section.label}>
+              <div className="admin-nav-section-label">{section.label}</div>
+              {section.items.map(({ key, label, Icon, badge, alertDot }) => {
+                const isActive = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => selectTab(key)}
+                    className={`admin-nav-item${isActive ? ' is-active' : ''}`}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-label={alertDot ? `${label}, có yêu cầu cần xử lý` : label}
+                    title={isSidebarCollapsed ? label : undefined}
+                  >
+                    <span className="admin-nav-icon" aria-hidden="true">
+                      <Icon />
+                    </span>
+                    <span className="admin-nav-label">{label}</span>
+                    {badge && <span className="admin-nav-badge">{badge}</span>}
+                    {alertDot && (
+                      <span className="admin-nav-dot" aria-hidden="true" title="Có yêu cầu cần xử lý" />
+                    )}
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </nav>
+
+        {/* Bottom: Polished Profile Widget */}
+        <div className="admin-sidebar-footer">
+          <button
+            type="button"
+            className="admin-profile-card"
+            onClick={() => navigate('/profile')}
+            title="Xem và quản lý Hồ Sơ Cá Nhân"
+          >
+            <span className="admin-profile-avatar-wrap">
+              <UserAvatar
+                avatarUrl={user?.avatar_url}
+                name={user?.full_name || user?.username}
+                role={user?.role}
+                size={36}
+              />
+              <span className="admin-profile-online" aria-hidden="true" />
+            </span>
+            <span className="admin-profile-meta">
+              <div className="admin-profile-name">{user?.full_name || user?.username || 'Admin'}</div>
+              <div className="admin-profile-role">
+                {isAdminUser ? 'Quản trị hệ thống' : (user?.departmentName || 'Hồ sơ cá nhân')}
               </div>
-              <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>Quản trị hệ thống</div>
-            </div>
-          )}
+            </span>
+            <FaChevronRight className="admin-profile-chevron" aria-hidden="true" />
+          </button>
         </div>
       </aside>
 
       {/* ================= 2. MAIN CONTENT WRAPPER ================= */}
-      <div inert={mobileDrawerOpen || undefined} className="admin-main-wrapper" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'hidden', marginLeft: isSidebarCollapsed ? '72px' : '240px', transition: 'margin-left 0.3s cubic-bezier(0.16, 1, 0.3, 1)' }}>
+      <div inert={mobileDrawerOpen || undefined} className="admin-main-wrapper">
         
         {/* Top Header Bar */}
-        <header style={{
-          backgroundColor: '#FFFFFF',
-          borderBottom: '1px solid #E2E8F0',
-          padding: '0.85rem 1.75rem',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          position: 'sticky',
-          top: 0,
-          zIndex: 50,
-          boxShadow: '0 2px 8px rgba(15, 44, 89, 0.04)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
+        <header className="admin-topbar">
+          <div className="admin-topbar-brand">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
@@ -1302,130 +971,92 @@ const AdminDashboard = () => {
                 backgroundColor: '#0F2C59',
                 color: '#FFFFFF',
                 border: 'none',
-                borderRadius: '8px',
-                width: '36px',
-                height: '36px',
+                borderRadius: '10px',
+                width: '38px',
+                height: '38px',
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
                 fontSize: '1rem',
-                marginRight: '0.75rem',
                 flexShrink: 0
               }}
               title="Mở menu điều hướng"
             >
               <FaBars />
             </button>
+            <span className="admin-topbar-accent" aria-hidden="true" />
             <div>
-              <h1 style={{ fontSize: '1.15rem', fontWeight: '900', color: '#0F2C59', margin: 0, lineHeight: 1.2, letterSpacing: '0.3px' }}>
+              <h1 className="admin-topbar-title">
                 TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG
               </h1>
-              <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.78rem', color: '#64748B', fontWeight: '600' }}>
+              <p className="admin-topbar-sub">
                 Hệ Thống Quản Trị Báo Cáo Giao Ban Trực Toàn Viện
               </p>
             </div>
           </div>
 
           {/* Action Controls */}
-          <div className="admin-tools" data-expanded={mobileActionsOpen} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <div className="admin-tools" data-expanded={mobileActionsOpen} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
             {activeTab === 'reports' && <ReportCalendar value={date} onChange={setDate} />}
-            <button type="button" className="admin-tools-toggle" aria-expanded={mobileActionsOpen}
-              onClick={() => setMobileActionsOpen(open => !open)}>Tác vụ <span aria-hidden="true">{mobileActionsOpen ? '▴' : '▾'}</span></button>
+            <button
+              type="button"
+              className="admin-tools-toggle"
+              aria-expanded={mobileActionsOpen}
+              onClick={() => setMobileActionsOpen(open => !open)}
+            >
+              Tác vụ <span aria-hidden="true">{mobileActionsOpen ? '▴' : '▾'}</span>
+            </button>
             {activeTab === 'reports' && (
               <>
+                {canLockReports && (
+                  <button
+                    type="button"
+                    className="admin-header-action admin-topbar-btn"
+                    onClick={handleToggleLockAll}
+                    disabled={submittedCount === 0 || allLocked}
+                    title={allLocked ? 'Muốn mở khóa, vào chi tiết từng khoa' : 'Khóa các báo cáo đã nộp trong ngày'}
+                  >
+                    <LockIcon locked={allLocked} size={24} /> {allLocked ? 'Đã Khóa Sổ Toàn Viện' : 'Khóa Sổ Toàn Viện'}
+                  </button>
+                )}
 
-                {/* Toggle Lock All Reports */}
-                <button
-                  type="button"
-                  className="admin-header-action"
-                  onClick={handleToggleLockAll}
-                  disabled={submittedCount === 0 || allLocked}
-                  style={{
-                    backgroundColor: '#FFFFFF',
-                    color: '#0F2C59',
-                    border: '1.5px solid #CBD5E1',
-                    borderRadius: '8px',
-                    fontWeight: '700',
-                    fontSize: '0.82rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                    padding: '0.45rem 0.85rem',
-                    cursor: (submittedCount === 0 || allLocked) ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 2px 6px rgba(15, 44, 89, 0.08)'
-                  }}
-                  title={allLocked ? 'Muốn mở khóa, vào chi tiết từng khoa' : 'Khóa các báo cáo đã nộp trong ngày'}
-                >
-                  <LockIcon locked={allLocked} size={28} /> {allLocked ? 'Đã Khóa Sổ Toàn Viện' : 'Khóa Sổ Toàn Viện'}
-                </button>
-
-                {/* Presentation Mode */}
-                <button
-                  type="button"
-                  className="admin-header-action"
-                  onClick={handlePresentation}
-                  style={{
-                    backgroundColor: '#0F2C59',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: '700',
-                    fontSize: '0.82rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    padding: '0.45rem 0.95rem',
-                    cursor: 'pointer',
-                    boxShadow: '0 2px 8px rgba(15, 44, 89, 0.25)'
-                  }}
-                >
-                  <FaTv /> Trình Chiếu Giao Ban
-                </button>
+                {canPresent && (
+                  <button
+                    type="button"
+                    className="admin-header-action admin-topbar-btn primary"
+                    onClick={handlePresentation}
+                  >
+                    <FaTv /> Trình Chiếu Giao Ban
+                  </button>
+                )}
               </>
             )}
 
-            {/* Version Changelog Manager */}
-            <button
-              type="button"
-              className="admin-header-action"
-              onClick={() => setShowVersionManageModal(true)}
-              style={{
-                backgroundColor: '#EFF6FF',
-                color: '#1E40AF',
-                border: '1.5px solid #BFDBFE',
-                borderRadius: '8px',
-                fontWeight: '800',
-                fontSize: '0.82rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.85rem',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease'
-              }}
-              title="Soạn thảo thông tin phiên bản mới và kiểm soát chế độ nổi bật ngoài trang đăng nhập"
-            >
-              <FaRocket style={{ color: '#0284C7' }} /> Quản Lý Phiên Bản
-            </button>
+            {!isAdminUser && canOpenDeptReport && (
+              <button
+                type="button"
+                className="admin-header-action admin-topbar-btn soft-green"
+                onClick={() => navigate('/report')}
+              >
+                <FaHospital /> Báo Cáo Khoa
+              </button>
+            )}
 
-            {/* Logout Button */}
+            {isAdminUser && (
+              <button
+                type="button"
+                className="admin-header-action admin-topbar-btn soft-blue"
+                onClick={() => setShowVersionManageModal(true)}
+                title="Soạn thảo thông tin phiên bản mới và kiểm soát chế độ nổi bật ngoài trang đăng nhập"
+              >
+                <FaRocket style={{ color: '#0284C7' }} /> Quản Lý Phiên Bản
+              </button>
+            )}
+
             <button
               type="button"
-              className="admin-header-action"
+              className="admin-header-action admin-topbar-btn danger"
               onClick={logout}
-              style={{
-                backgroundColor: '#FFFFFF',
-                color: '#DC2626',
-                border: '1.5px solid #FECACA',
-                borderRadius: '8px',
-                fontWeight: '700',
-                fontSize: '0.82rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.45rem 0.85rem',
-                cursor: 'pointer'
-              }}
               title="Đăng xuất khỏi hệ thống"
             >
               <FaSignOutAlt /> Đăng xuất
@@ -1434,50 +1065,53 @@ const AdminDashboard = () => {
         </header>
 
         {/* Main Content Body Area */}
-        <main style={{ flex: 1, padding: '1.5rem 1.75rem', maxWidth: '1440px', width: '100%', boxSizing: 'border-box' }}>
+        <main className="admin-main-body">
           <Suspense fallback={<TabLoadingFallback />}>
-            {activeTab === 'reports' && (
-              <ReportsTab
-                statusList={statusList}
-                date={date}
-                loading={loading}
-                error={error}
-                onClearError={() => setError('')}
-                onOpenDetailModal={handleOpenDetailModal}
-              />
-            )}
-            {activeTab === 'history' && (
-              <SubmissionHistoryTab
-                onViewReportDetail={(deptCode, reportDate) => {
-                  handleOpenDetailModal(deptCode, reportDate);
-                }}
-                onPrintReport={(deptCode, reportDate) => {
-                  if (reportDate && reportDate !== date) {
-                    setDate(reportDate);
-                  }
-                  setShowPrintModal(true);
-                }}
-              />
-            )}
-            {activeTab === 'data_archive' && (
-              <DataArchiveTab
-                onOpenPresentation={handlePresentation}
-                onNavigateToTrash={() => { setActiveTab('archive_trash'); setMobileDrawerOpen(false); }}
-                onOpenPrintView={() => {
-                  fetchStatus(date);
-                  setShowPrintModal(true);
-                }}
-                onOpenReportDetail={(r) => {
-                  handleOpenDetailModal(r.department_code, r.report_date || date);
-                }}
-              />
-            )}
-            {activeTab === 'archive_trash' && <ArchiveTrashTab />}
-            {activeTab === 'analytics' && <AnalyticsTab initialDate={date} />}
-            {activeTab === 'custom_forms' && <CustomFormsTab />}
-            {activeTab === 'staff' && <StaffTab />}
-            {activeTab === 'database' && <DatabaseTab date={date} />}
-            {activeTab === 'accounts' && <AccountsTab requestCount={accountRequestCount} onRequestsChanged={refreshAccountRequests} />}
+            <div key={activeTab} className="tab-stage-enter">
+              {activeTab === 'reports' && (
+                <ReportsTab
+                  statusList={statusList}
+                  date={date}
+                  loading={loading}
+                  error={error}
+                  onClearError={() => setError('')}
+                  onOpenDetailModal={handleOpenDetailModal}
+                />
+              )}
+              {activeTab === 'history' && (
+                <SubmissionHistoryTab
+                  onViewReportDetail={(deptCode, reportDate) => {
+                    handleOpenDetailModal(deptCode, reportDate);
+                  }}
+                  onPrintReport={(deptCode, reportDate) => {
+                    if (reportDate && reportDate !== date) {
+                      setDate(reportDate);
+                    }
+                    setShowPrintModal(true);
+                  }}
+                />
+              )}
+              {activeTab === 'data_archive' && (
+                <DataArchiveTab
+                  onOpenPresentation={handlePresentation}
+                  onNavigateToTrash={() => { setActiveTab('archive_trash'); setMobileDrawerOpen(false); }}
+                  onOpenPrintView={() => {
+                    fetchStatus(date);
+                    setShowPrintModal(true);
+                  }}
+                  onOpenReportDetail={(r) => {
+                    handleOpenDetailModal(r.department_code, r.report_date || date);
+                  }}
+                />
+              )}
+              {activeTab === 'archive_trash' && <ArchiveTrashTab />}
+              {activeTab === 'analytics' && <AnalyticsTab initialDate={date} />}
+              {activeTab === 'overtime' && <OvertimePage embedded={true} />}
+              {activeTab === 'permissions' && <PermissionsTab />}
+              {activeTab === 'staff' && <StaffTab />}
+              {activeTab === 'database' && <DatabaseTab date={date} />}
+              {activeTab === 'accounts' && <AccountsTab requestCount={accountRequestCount} onRequestsChanged={refreshAccountRequests} />}
+            </div>
           </Suspense>
         </main>
 
@@ -1493,6 +1127,8 @@ const AdminDashboard = () => {
         date={modalReportDate || date}
         editHeader={editHeader}
         setEditHeader={setEditHeader}
+        allStaff={hospitalStaff}
+        overtimeUsage={modalOvertimeUsage}
         editReportData={editReportData}
         setEditReportData={setEditReportData}
         editTransferCases={editTransferCases}
@@ -1531,6 +1167,10 @@ const AdminDashboard = () => {
         handleAddCriticalCase={handleAddCriticalCase}
         handleCriticalCaseChange={handleCriticalCaseChange}
         handleRemoveCriticalCase={handleRemoveCriticalCase}
+        canLock={canLockReports}
+        canMove={canLockReports}
+        canEdit={isAdminUser || (modalDept?.departmentCode ? hasPermission(user, 'department_report', 'edit', modalDept.departmentCode) : false)}
+        canDelete={isAdminUser || (modalDept?.departmentCode ? hasPermission(user, 'department_report', 'delete', modalDept.departmentCode) : false)}
         onOpenMoveReportModal={(dept) => {
           if (modalReportLocked) {
             setLockedAction('chuyển ngày');

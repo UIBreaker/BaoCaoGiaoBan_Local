@@ -1,7 +1,7 @@
 module.exports = [
   { code: 'lck', name: 'Khoa Liên Chuyên Khoa' },
   { code: 'xn', name: 'Xét nghiệm' },
-  { code: 'cdha', name: 'Chuẩn đoán hình ảnh' },
+  { code: 'cdha', name: 'Chẩn đoán hình ảnh' },
   { code: 'hscc_tnt', name: 'Hồi sức cấp cứu – Thận nhân tạo' },
   { code: 'noi', name: 'Khoa Nội' },
   { code: 'nhi', name: 'Nhi' },

@@ -1,7 +1,10 @@
 import { yesterdayInVietnam } from '../utils/vietnamDate';
 import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Navigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
+import { hasPermission, hasAnyAdminPanelAccess, getAllowedDepartments } from '../utils/permissions';
+import { DEPARTMENT_NAMES } from '../constants/medicalDictionary';
+import AccountHeader from '../components/common/AccountHeader';
 import { 
   FaCalendarAlt, 
   FaUserMd, 
@@ -50,7 +53,13 @@ import SurgeryCaseForm from '../components/forms/SurgeryCaseForm';
 import DeathCaseForm from '../components/forms/DeathCaseForm';
 import CriticalCaseForm from '../components/forms/CriticalCaseForm';
 import StaffSelectCombobox from '../components/common/StaffSelectCombobox';
-import PersonalCustomFormsPortal from '../components/portal/PersonalCustomFormsPortal';
+import OvertimeStaffTable from '../components/common/OvertimeStaffTable';
+import OvertimeMonthlyDrawer from '../components/common/OvertimeMonthlyDrawer';
+import {
+  hydrateOvertimeEntry,
+  serializeOvertimeEntries,
+  evaluateOvertimeRows
+} from '../utils/overtimeUtils';
 import DepartmentPrintView from '../components/common/DepartmentPrintView';
 import SubmitReportButton from '../components/common/SubmitReportButton';
 import ReportSuccessHub from '../components/common/ReportSuccessHub';
@@ -141,6 +150,29 @@ function readSavedCases(value, prefix) {
 const ReportPage = () => {
   const { user, logout } = useContext(AuthContext);
   const navigate = useNavigate();
+  const allowedReportDepts = getAllowedDepartments(user, 'department_report', 'view');
+  const [selectedDeptCode, setSelectedDeptCode] = useState(() => (
+    allowedReportDepts.includes(user?.departmentCode)
+      ? user.departmentCode
+      : (allowedReportDepts[0] || user?.departmentCode || '')
+  ));
+
+  useEffect(() => {
+    if (allowedReportDepts.length > 0 && !allowedReportDepts.includes(selectedDeptCode)) {
+      setSelectedDeptCode(
+        allowedReportDepts.includes(user?.departmentCode)
+          ? user.departmentCode
+          : allowedReportDepts[0]
+      );
+    }
+  }, [allowedReportDepts.join(','), user?.departmentCode, selectedDeptCode]);
+
+  const activeDeptCode = selectedDeptCode || user?.departmentCode || '';
+  const activeDeptName = (activeDeptCode === user?.departmentCode && user?.departmentName)
+    ? user.departmentName
+    : (DEPARTMENT_NAMES[activeDeptCode] || user?.departmentName || 'Khoa Phòng');
+  const canEditReport = hasPermission(user, 'department_report', 'edit', activeDeptCode);
+
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const submittingRequest = useRef(false);
@@ -149,12 +181,17 @@ const ReportPage = () => {
   const [submitConflict, setSubmitConflict] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
-  // Danh sách nhân sự của khoa
+  // Danh sách nhân sự của khoa & toàn viện (dùng cho trực tăng cường/2 chuyên khoa)
   const [staffList, setStaffList] = useState({
     doctors: [],
     nurses: [],
     allStaff: []
   });
+  const [hospitalStaff, setHospitalStaff] = useState([]);
+  const [overtimeUsage, setOvertimeUsage] = useState({});
+  const [overtimeDaySlots, setOvertimeDaySlots] = useState({});
+  const [showOvertimeDrawer, setShowOvertimeDrawer] = useState(false);
+  const [overtimeRefreshTick, setOvertimeRefreshTick] = useState(0);
   const [loadingStaff, setLoadingStaff] = useState(false);
 
   // Get yesterday's date
@@ -180,22 +217,33 @@ const ReportPage = () => {
   const [loadError, setLoadError] = useState('');
   const [reloadCount, setReloadCount] = useState(0);
   const [showPdfModal, setShowPdfModal] = useState(false);
+  const [exportingOvertime, setExportingOvertime] = useState(false);
+  const [overtimeExportNotice, setOvertimeExportNotice] = useState('');
+  const [overtimeExportError, setOvertimeExportError] = useState('');
   const [isLocked, setIsLocked] = useState(false);
   const [lockInfo, setLockInfo] = useState({ lockedAt: null, lockedBy: null });
 
-  // Fetch danh sách nhân sự của khoa khi đăng nhập
+  // Fetch danh sách nhân sự của khoa & toàn viện khi đăng nhập / đổi khoa
   useEffect(() => {
     const fetchStaff = async () => {
-      if (!user?.departmentCode) return;
+      if (!activeDeptCode || activeDeptCode === 'personal') return;
       setLoadingStaff(true);
       try {
-        const res = await staffService.getStaffByDepartment(user.departmentCode);
-        if (res.success) {
+        const [deptRes, allRes] = await Promise.all([
+          staffService.getStaffByDepartment(activeDeptCode),
+          staffService.getAllStaff().catch(() => null)
+        ]);
+        if (deptRes?.success) {
           setStaffList({
-            doctors: res.doctors || [],
-            nurses: res.nurses || [],
-            allStaff: res.allStaff || []
+            doctors: deptRes.doctors || [],
+            nurses: deptRes.nurses || [],
+            allStaff: deptRes.allStaff || []
           });
+        }
+        if (allRes?.success && Array.isArray(allRes.data)) {
+          setHospitalStaff(allRes.data);
+        } else if (deptRes?.allStaff) {
+          setHospitalStaff(deptRes.allStaff);
         }
       } catch (err) {
         console.error('Không thể tải danh sách nhân sự khoa:', err);
@@ -204,18 +252,25 @@ const ReportPage = () => {
       }
     };
     fetchStaff();
-  }, [user?.departmentCode]);
+  }, [activeDeptCode]);
 
   const applySavedReport = useCallback((report, department, reportDate) => {
     const savedForm = readSavedJson(report?.report_data, {});
     const overtime = readSavedJson(report?.overtime_staff, []);
     const doctors = splitStaffNames(report?.doctor_name);
+    const hydratedOvertime = Array.isArray(overtime)
+      ? overtime.map(item => hydrateOvertimeEntry(item, {
+          reportDate,
+          defaultDepartmentCode: department,
+          defaultDepartmentName: DEPARTMENT_NAMES[department] || activeDeptName || department
+        }))
+      : [];
     setHeaderData({
       reportDate,
       selectedDoctors: doctors,
       selectedDoctor: doctors[0],
       selectedNurses: splitStaffNames(report?.nurse_name),
-      overtimeStaff: Array.isArray(overtime) ? overtime : [],
+      overtimeStaff: hydratedOvertime,
       room: report?.room || '',
       shiftTime: report?.shift_time || ''
     });
@@ -227,13 +282,35 @@ const ReportPage = () => {
     setLoadedReport({ department, reportDate, hasReport: Boolean(report), version: report?.version ?? null });
     setIsLocked(Number(report?.is_locked) === 1);
     setLockInfo({ lockedAt: report?.locked_at ?? null, lockedBy: report?.locked_by ?? null });
-  }, []);
+  }, [activeDeptName]);
+
+  // Load monthly overtime hours used hospital-wide (excluding this report) for live 20h validation.
+  useEffect(() => {
+    const department = activeDeptCode;
+    const reportDate = headerData.reportDate;
+    if (!department || department === 'personal' || !reportDate) return;
+    let active = true;
+    reportService.getOvertimeUsage(reportDate, department, reportDate)
+      .then(res => {
+        if (active && res?.success) {
+          setOvertimeUsage(res.data?.usageByPersonKey || {});
+          setOvertimeDaySlots(res.data?.daySlotsByPersonKey || {});
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setOvertimeUsage({});
+          setOvertimeDaySlots({});
+        }
+      });
+    return () => { active = false; };
+  }, [activeDeptCode, headerData.reportDate, reloadCount, overtimeRefreshTick]);
 
   // Load the selected date and keep its version with the fields being edited.
   useEffect(() => {
-    const department = user?.departmentCode;
+    const department = activeDeptCode;
     const reportDate = headerData.reportDate;
-    if (!department || !reportDate) return;
+    if (!department || department === 'personal' || !reportDate) return;
     let active = true;
     setLoadingExistingReport(true);
     setLoadedReport(null);
@@ -251,10 +328,10 @@ const ReportPage = () => {
         if (active) setLoadingExistingReport(false);
       });
     return () => { active = false; };
-  }, [applySavedReport, user?.departmentCode, headerData.reportDate, reloadCount]);
+  }, [applySavedReport, activeDeptCode, headerData.reportDate, reloadCount]);
 
   const reportReady = loadedReport?.reportDate === headerData.reportDate &&
-    loadedReport.department === user?.departmentCode && !loadingExistingReport;
+    loadedReport.department === activeDeptCode && !loadingExistingReport;
   const existingReportLoaded = reportReady && loadedReport.hasReport;
 
   // Tính toán tên bác sĩ và điều dưỡng thực tế (chuẩn hóa tên sạch)
@@ -274,8 +351,18 @@ const ReportPage = () => {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
+  const overtimeDirectory = hospitalStaff.length > 0 ? hospitalStaff : staffList.allStaff;
+  const overtimeCheck = evaluateOvertimeRows(
+    headerData.overtimeStaff || [],
+    overtimeUsage,
+    overtimeDirectory,
+    { reportDate: headerData.reportDate, daySlotsByPersonKey: overtimeDaySlots }
+  );
+  // Mode B: only malformed/incomplete time fields block morning submit; >20h shows warning and blocks C08-HD export.
+  const overtimeHasFieldErrors = overtimeCheck.fieldErrors.length > 0;
+
   const handleNext = () => {
-    if (reportReady && cleanDoctorNames.length > 0) {
+    if (reportReady && cleanDoctorNames.length > 0 && !overtimeHasFieldErrors) {
       goToStep(2);
     }
   };
@@ -340,49 +427,65 @@ const ReportPage = () => {
     });
   };
 
-  // Thêm dòng nhân sự tăng cường thêm giờ
-  const handleAddOvertimeStaff = () => {
-    setHeaderData({
-      ...headerData,
-      overtimeStaff: [
-        ...(headerData.overtimeStaff || []),
-        { id: Date.now(), staffName: '', time: '' }
-      ]
-    });
-  };
-
-  // Cập nhật dòng nhân sự tăng cường
-  const handleOvertimeChange = (index, field, value) => {
-    const updated = [...(headerData.overtimeStaff || [])];
-    if (updated[index]) {
-      updated[index][field] = value;
+  const validateClinicalCases = () => {
+    const groups = [
+      { items: transferCases, label: 'Ca chuyển viện', sectionId: 'shift-metrics' },
+      { items: surgeryCases, label: 'Ca phẫu thuật', sectionId: 'shift-surgery' },
+      { items: deathCases, label: 'Hồ sơ tử vong', sectionId: 'shift-death' },
+      { items: criticalCases, label: 'Bệnh nhân nặng', sectionId: 'shift-critical' }
+    ];
+    for (const { items, label, sectionId } of groups) {
+      for (let i = 0; i < (items || []).length; i++) {
+        const name = String(items[i]?.patientName || items[i]?.patient_name || '').trim();
+        if (!name) {
+          return {
+            message: `${label} #${i + 1}: Vui lòng nhập Họ và tên bệnh nhân (hoặc xóa ca trống trước khi nộp).`,
+            sectionId
+          };
+        }
+      }
     }
-    setHeaderData({ ...headerData, overtimeStaff: updated });
+    return null;
   };
 
-  // Xóa dòng nhân sự tăng cường
-  const handleRemoveOvertimeStaff = (index) => {
-    const updated = (headerData.overtimeStaff || []).filter((_, i) => i !== index);
-    setHeaderData({ ...headerData, overtimeStaff: updated });
+  const handleOpenConfirm = () => {
+    const caseError = validateClinicalCases();
+    if (caseError) {
+      setSubmitError(caseError.message);
+      document.getElementById(caseError.sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setSubmitError('');
+    setShowConfirm(true);
   };
 
   const handleSubmit = async () => {
-    if (submittingRequest.current || !reportReady || isLocked || submitConflict) return;
+    if (submittingRequest.current || !reportReady || isLocked || !canEditReport || submitConflict) return;
+    if (overtimeHasFieldErrors) {
+      setSubmitError(overtimeCheck.fieldErrors.join(' '));
+      return;
+    }
+    const caseError = validateClinicalCases();
+    if (caseError) {
+      setShowConfirm(false);
+      setSubmitError(caseError.message);
+      return;
+    }
     submittingRequest.current = true;
     setSubmitting(true);
     setSubmitError('');
 
-    // Chuẩn hóa danh sách nhân sự thêm giờ
-    const formattedOvertime = (headerData.overtimeStaff || [])
-      .map(item => ({
-        staffName: extractCleanStaffName(item?.staffName, staffList.allStaff),
-        time: (item?.time || '').trim()
-      }))
-      .filter(item => item.staffName || item.time);
+    // Chuẩn hóa danh sách nhân sự thêm giờ (7 cột chuẩn + giữ trường time tương thích ngược)
+    const formattedOvertime = serializeOvertimeEntries(headerData.overtimeStaff || [], {
+      reportDate: headerData.reportDate,
+      defaultDepartmentCode: activeDeptCode,
+      defaultDepartmentName: activeDeptName,
+      staffDirectory: overtimeDirectory
+    });
 
     try {
       const { data } = await reportService.createOrUpdateReport({
-        departmentCode: user.departmentCode,
+        departmentCode: activeDeptCode,
         reportDate: headerData.reportDate,
         expectedVersion: loadedReport.version,
         doctorName: finalDoctorNameStr || cleanDoctorName,
@@ -396,7 +499,9 @@ const ReportPage = () => {
         deathCases: deathCases,
         criticalCases: criticalCases
       });
-      applySavedReport(data.report, user.departmentCode, data.report.report_date);
+      applySavedReport(data.report, activeDeptCode, data.report.report_date);
+      setOvertimeExportNotice('');
+      setOvertimeExportError('');
       setReceipt({ ...data.receipt, doctorName: data.report.doctor_name, nurseName: data.report.nurse_name });
       setShowConfirm(false);
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -410,12 +515,53 @@ const ReportPage = () => {
     }
   };
 
-  // Render Personal Portal if logged in user is personal account
-  if (user?.departmentCode === 'personal') {
-    return <PersonalCustomFormsPortal />;
+  const handleExportDailyOvertime = async () => {
+    if (exportingOvertime || !activeDeptCode || !headerData.reportDate) return;
+    setExportingOvertime(true);
+    setOvertimeExportNotice('');
+    setOvertimeExportError('');
+    try {
+      const filename = await reportService.exportDailyOvertimeExcel(activeDeptCode, headerData.reportDate);
+      setOvertimeExportNotice(`Đã tải xuống Giấy báo làm thêm giờ Mẫu C08-HD (${filename}).`);
+    } catch (err) {
+      setOvertimeExportError(err?.message || 'Không thể xuất file Thêm Giờ Mẫu C08-HD.');
+    } finally {
+      setExportingOvertime(false);
+    }
+  };
+
+  // Redirect accounts without department report access (e.g. personal accounts)
+  if (!hasPermission(user, 'department_report', 'view')) {
+    if (hasPermission(user, 'overtime', 'view')) {
+      return <Navigate to="/overtime" replace />;
+    }
+    if (hasAnyAdminPanelAccess(user)) {
+      return <Navigate to="/admin" replace />;
+    }
+    return (
+      <div style={{ minHeight: '100vh', background: '#F8FAFC', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}>
+        <div style={{ maxWidth: 500, width: '100%', background: '#FFFFFF', borderRadius: 20, border: '1px solid #DBE5F0', padding: '2rem', textAlign: 'center', boxShadow: '0 10px 30px rgba(15,44,89,0.06)' }}>
+          <FaShieldAlt size={36} style={{ color: '#2563EB', marginBottom: '0.75rem' }} />
+          <h2 style={{ margin: '0 0 0.5rem', color: '#0F2C59', fontSize: '1.25rem', fontWeight: 900 }}>
+            Tài khoản chưa được phân quyền trang truy cập
+          </h2>
+          <p style={{ margin: '0 0 1.4rem', color: '#64748B', fontSize: '0.9rem', lineHeight: 1.5 }}>
+            Xin chào <strong>{user?.full_name || user?.username}</strong>. Tài khoản cá nhân của bạn hiện chưa được cấp quyền truy cập phân hệ nào. Vui lòng liên hệ Phòng Kế Hoạch Nghiệp Vụ (Admin) để cấu hình tại mục <strong>Phân Quyền Chi Tiết</strong>.
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => navigate('/profile')} style={{ padding: '0.55rem 1.1rem', borderRadius: 10, border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#0F2C59', fontWeight: 800, cursor: 'pointer' }}>
+              Hồ sơ cá nhân
+            </button>
+            <button type="button" onClick={logout} style={{ padding: '0.55rem 1.1rem', borderRadius: 10, border: 'none', background: '#EF4444', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer' }}>
+              <FaSignOutAlt style={{ marginRight: 6 }} /> Đăng xuất
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
-  const FormComponent = DEPARTMENT_FORMS[user?.departmentCode];
+  const FormComponent = DEPARTMENT_FORMS[activeDeptCode];
 
   // ==========================================
   // SUCCESS SCREEN (NỘP BÁO CÁO THÀNH CÔNG - HỘI TỤ DỮ LIỆU ĐẨY LÊN CỔNG GIAO BAN)
@@ -424,7 +570,7 @@ const ReportPage = () => {
     return (
       <div style={{ width: '100%' }}>
         <ReportSuccessHub
-          departmentName={user?.departmentName || ''}
+          departmentName={activeDeptName}
           reportDate={headerData.reportDate}
           doctorName={receipt.doctorName}
           nurseName={receipt.nurseName}
@@ -433,8 +579,15 @@ const ReportPage = () => {
           surgeryCases={surgeryCases}
           deathCases={deathCases}
           criticalCases={criticalCases}
+          overtimeStaff={headerData.overtimeStaff || []}
           onExportPdf={() => setShowPdfModal(true)}
+          onExportOvertime={handleExportDailyOvertime}
+          exportingOvertime={exportingOvertime}
+          overtimeExportNotice={overtimeExportNotice}
+          overtimeExportError={overtimeExportError}
           onEdit={() => {
+            setOvertimeExportNotice('');
+            setOvertimeExportError('');
             setReceipt(null);
             goToStep(2);
           }}
@@ -445,8 +598,8 @@ const ReportPage = () => {
         {showPdfModal && (
           <DepartmentPrintView
             reportDate={headerData.reportDate}
-            departmentName={user?.departmentName || ''}
-            departmentCode={user?.departmentCode || ''}
+            departmentName={activeDeptName}
+            departmentCode={activeDeptCode}
             doctorName={receipt.doctorName}
             nurseName={receipt.nurseName}
             overtimeStaff={headerData.overtimeStaff || []}
@@ -468,147 +621,50 @@ const ReportPage = () => {
   // MAIN FORM INTERFACE
   // ==========================================
   return (
-    <div className="report-page-wrapper app-page" style={{ maxWidth: '1200px', margin: '0 auto', padding: '1.25rem 1rem 4rem' }}>
-      
-      {/* 1. Header Navbar */}
-      <header className="shift-header" style={{
-        backgroundColor: '#FFFFFF',
-        borderRadius: '16px',
-        border: '1px solid #E2E8F0',
-        padding: '1rem 1.5rem',
-        marginBottom: '1.5rem',
-        boxShadow: '0 2px 10px rgba(15, 44, 89, 0.04)',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '1rem'
-      }}>
-        {/* Left Side: Hospital Logo & Title */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <img 
-            src="/logo.png" 
-            alt="Logo TTYT Bình Long" 
-            style={{ 
-              width: '48px', 
-              height: '48px', 
-              borderRadius: '50%',
-              boxShadow: '0 2px 8px rgba(15, 44, 89, 0.15)',
-              flexShrink: 0
-            }} 
-          />
-          <div>
-            <h1 style={{
-              fontSize: '1.1rem',
-              fontWeight: '900',
-              color: '#0F2C59',
-              margin: 0,
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px',
-              lineHeight: 1.2
-            }}>
-              TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG
-            </h1>
-            <p style={{
-              fontSize: '0.82rem',
-              color: '#64748B',
-              margin: '2px 0 0 0',
-              fontWeight: '600'
-            }}>
-              Hệ Thống Báo Cáo Giao Ban Ca Trực Khoa Phòng
-            </p>
-          </div>
-        </div>
-
-        {/* Right Side: Department Badge, Profile & Logout Button */}
-        <div className="shift-account" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          {/* Department Name Badge */}
-          <div style={{
-            backgroundColor: '#EFF6FF',
-            border: '1.5px solid #BFDBFE',
-            color: '#1E40AF',
-            padding: '0.45rem 0.95rem',
-            borderRadius: '12px',
-            fontWeight: '800',
-            fontSize: '0.9rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            boxShadow: '0 2px 6px rgba(37, 99, 235, 0.08)'
-          }}>
-            <FaHospital style={{ color: '#2563EB', fontSize: '1rem' }} /> {user?.departmentName || 'Khoa Phòng'}
-          </div>
-
-          {/* User Profile Button */}
-          <button 
-            type="button"
-            aria-label="Hồ sơ cá nhân"
-            onClick={() => navigate('/profile')} 
-            style={{
-              backgroundColor: '#FFFFFF',
-              color: '#0F2C59',
-              border: '1.5px solid #CBD5E1',
-              borderRadius: '10px',
-              padding: '0.45rem 0.85rem',
-              fontWeight: '800',
-              fontSize: '0.84rem',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              transition: 'all 0.15s ease'
-            }}
-            title="Xem và chỉnh sửa Hồ Sơ Cá Nhân & Chữ Ký Mẫu"
-          >
-            <div style={{ width: '24px', height: '24px', borderRadius: '50%', backgroundColor: '#2563EB', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem', overflow: 'hidden', flexShrink: 0 }}>
-              {user?.avatar_url ? (
-                user.avatar_url.startsWith('preset_') ? (
-                  <span>
-                    {{
-                      preset_doc_m: '👨‍⚕️',
-                      preset_doc_f: '👩‍⚕️',
-                      preset_nurse_m: '🧑‍⚕️',
-                      preset_nurse_f: '👩‍⚕️',
-                      preset_surgeon: '😷',
-                      preset_admin: '🏛️',
-                      preset_tech: '🔬',
-                      preset_hospital: '🏥'
-                    }[user.avatar_url] || '👨‍⚕️'}
-                  </span>
-                ) : (
-                  <img src={user.avatar_url} alt="Avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                )
-              ) : (
-                <FaUserMd />
-              )}
-            </div>
-            <span>Hồ Sơ</span>
-          </button>
-
-          {/* Logout Button */}
-          <button 
-            type="button"
-            aria-label="Đăng xuất"
-            onClick={logout}
-            style={{
-              backgroundColor: '#FFFFFF',
-              color: '#DC2626',
-              border: '1.5px solid #FECACA',
-              borderRadius: '10px',
-              padding: '0.45rem 0.85rem',
-              fontWeight: '700',
-              fontSize: '0.84rem',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              transition: 'all 0.2s'
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      {/* 1. Unified Executive Account Header */}
+      <AccountHeader
+        title="TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG"
+        subtitle="Hệ Thống Báo Cáo Giao Ban Ca Trực Khoa Phòng"
+        activePage="report"
+        departmentBadge={allowedReportDepts.length <= 1 ? activeDeptName : null}
+        departmentSelector={allowedReportDepts.length > 1 ? (
+          <select
+            aria-label="Chọn khoa phòng báo cáo"
+            className="acct-dept-select"
+            value={activeDeptCode}
+            onChange={(e) => {
+              setSelectedDeptCode(e.target.value);
+              setStep(1);
             }}
           >
-            <FaSignOutAlt /> <span>Đăng xuất</span>
-          </button>
+            {allowedReportDepts.map(code => (
+              <option key={code} value={code}>{DEPARTMENT_NAMES[code] || code}</option>
+            ))}
+          </select>
+        ) : null}
+      />
+
+      <div className="report-page-wrapper app-page" style={{ width: '100%', maxWidth: '1200px', margin: '0 auto', padding: '1.35rem 1rem 2.5rem', flex: 1 }}>
+      {!canEditReport && (
+        <div role="status" style={{
+          backgroundColor: '#EFF6FF',
+          border: '1.5px solid #BFDBFE',
+          borderLeft: '5px solid #2563EB',
+          borderRadius: '14px',
+          padding: '0.9rem 1.2rem',
+          marginBottom: '1.25rem',
+          color: '#1E3A8A',
+          fontSize: '0.88rem',
+          fontWeight: 700,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.6rem'
+        }}>
+          <FaInfoCircle style={{ flexShrink: 0, color: '#2563EB' }} />
+          Tài khoản đang ở chế độ Chỉ xem báo cáo cho {activeDeptName} (chưa được cấp quyền nhập / nộp báo cáo).
         </div>
-      </header>
+      )}
 
       {/* 2. Lock Notification Banner */}
       {isLocked && (
@@ -793,8 +849,8 @@ const ReportPage = () => {
       {/* 4. STEP 1: HÀNH CHÍNH CA TRỰC (THIẾT KẾ RÕ RÀNG, HIỆN ĐẠI) */}
       {/* ======================================================== */}
       {step === 1 ? (
-        <div className="shift-intake animate-fade-in" style={{
-          maxWidth: '780px',
+        <div key="step-1" className="shift-intake tab-stage-enter" style={{
+          maxWidth: '940px',
           margin: '0 auto',
           backgroundColor: '#FFFFFF',
           borderRadius: '20px',
@@ -828,17 +884,40 @@ const ReportPage = () => {
                 Chọn ngày trực, thành phần Bác sĩ và Điều dưỡng để tiến hành nộp báo cáo
               </p>
             </div>
-            <span style={{
-              backgroundColor: '#EFF6FF',
-              color: '#1E40AF',
-              border: '1px solid #BFDBFE',
-              padding: '0.3rem 0.75rem',
-              borderRadius: '20px',
-              fontSize: '0.78rem',
-              fontWeight: '800'
-            }}>
-              Bước 1 / 2
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setShowOvertimeDrawer(true)}
+                style={{
+                  backgroundColor: '#FFFBEB',
+                  color: '#92400E',
+                  border: '1.5px solid #FDE68A',
+                  padding: '0.35rem 0.8rem',
+                  borderRadius: '10px',
+                  fontSize: '0.78rem',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem'
+                }}
+                title="Sớt phần giờ thêm vượt trần 20h sang đồng nghiệp cùng khoa (hoạt động cả sau khi khóa sổ 08:30)"
+              >
+                <FaClock style={{ color: '#D97706' }} />
+                Điều tiết thêm giờ T{(headerData.reportDate || '').slice(5, 7)}
+              </button>
+              <span style={{
+                backgroundColor: '#EFF6FF',
+                color: '#1E40AF',
+                border: '1px solid #BFDBFE',
+                padding: '0.3rem 0.75rem',
+                borderRadius: '20px',
+                fontSize: '0.78rem',
+                fontWeight: '800'
+              }}>
+                Bước 1 / 2
+              </span>
+            </div>
           </div>
           
           {/* Status Notice of Selected Date */}
@@ -1151,110 +1230,30 @@ const ReportPage = () => {
               </small>
             </div>
 
-            {/* 4. Nhân sự trực thêm giờ / Tăng cường Card */}
+            {/* 4. Nhân sự trực thêm giờ / Tăng cường Card (7 cột chuẩn) */}
+            <OvertimeStaffTable
+              rows={headerData.overtimeStaff || []}
+              onChange={(nextRows) => setHeaderData(prev => ({ ...prev, overtimeStaff: nextRows }))}
+              reportDate={headerData.reportDate}
+              allStaff={overtimeDirectory}
+              currentDepartmentCode={activeDeptCode || user?.departmentCode || ''}
+              currentDepartmentName={activeDeptName || user?.departmentName || ''}
+              usageByPersonKey={overtimeUsage}
+              daySlotsByPersonKey={overtimeDaySlots}
+            />
+
+            {/* 5. Phòng buồng & Thời gian trực Card */}
             <div style={{
               backgroundColor: '#F8FAFC',
               borderRadius: '14px',
               border: '1.5px solid #E2E8F0',
-              borderLeft: '5px solid #D97706',
-              padding: '1.25rem'
+              borderLeft: '5px solid #64748B',
+              padding: '1.25rem',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
+              gap: '1rem'
             }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                <label style={{ margin: 0, fontWeight: '800', color: '#0F2C59', display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.92rem' }}>
-                  <FaClock style={{ color: '#D97706' }} /> Nhân Sự Trực Thêm Giờ / Tăng Cường ({(headerData.overtimeStaff || []).length})
-                </label>
-                <button
-                  type="button"
-                  onClick={handleAddOvertimeStaff}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    fontSize: '0.82rem',
-                    padding: '0.35rem 0.85rem',
-                    border: '1px solid #FDE68A',
-                    borderRadius: '8px',
-                    backgroundColor: '#FFFBEB',
-                    color: '#92400E',
-                    fontWeight: '800',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <FaPlus /> Thêm tăng cường
-                </button>
-              </div>
-
-              {(headerData.overtimeStaff || []).length === 0 ? (
-                <p style={{ color: '#94A3B8', fontSize: '0.86rem', fontStyle: 'italic', margin: 0 }}>
-                  Chưa có nhân sự trực thêm giờ (Bấm nút trên nếu ca trực có nhân sự tăng cường ngoài giờ).
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  {(headerData.overtimeStaff || []).map((ot, idx) => (
-                    <div 
-                      key={ot.id || idx}
-                      className="shift-overtime"
-                      style={{ 
-                        display: 'grid', 
-                        gridTemplateColumns: '1.4fr 1fr auto', 
-                        gap: '0.6rem', 
-                        alignItems: 'center',
-                        backgroundColor: '#FFFFFF',
-                        padding: '0.65rem 0.85rem',
-                        borderRadius: '10px',
-                        border: '1px solid #CBD5E1'
-                      }}
-                    >
-                      <div>
-                        <StaffSelectCombobox
-                          placeholder="Gõ số (1, 2...) hoặc tên..."
-                          value={ot.staffName}
-                          onChange={(val) => handleOvertimeChange(idx, 'staffName', val)}
-                          doctors={staffList.doctors}
-                          nurses={staffList.nurses}
-                          allStaff={staffList.allStaff}
-                          type="all"
-                        />
-                      </div>
-
-                      <div>
-                        <div style={{ position: 'relative' }}>
-                          <FaClock style={{ position: 'absolute', top: '50%', left: '0.65rem', transform: 'translateY(-50%)', color: '#94A3B8', fontSize: '0.85rem' }} />
-                          <input
-                            type="text"
-                            placeholder="VD: 17h - 21h"
-                            value={ot.time}
-                            onChange={(e) => handleOvertimeChange(idx, 'time', e.target.value)}
-                            style={{ paddingLeft: '1.9rem', fontSize: '0.88rem', height: '42px', borderRadius: '8px' }}
-                          />
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveOvertimeStaff(idx)}
-                        style={{
-                          padding: '0.45rem 0.75rem',
-                          height: '42px',
-                          borderRadius: '8px',
-                          border: '1px solid #FECACA',
-                          backgroundColor: '#FFF5F5',
-                          color: '#DC2626',
-                          cursor: 'pointer'
-                        }}
-                        title="Xóa nhân sự này"
-                      >
-                        <FaTrash />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* 5. Phòng buồng & Thời gian trực */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
-              <div className="form-group">
+              <div className="form-group" style={{ margin: 0 }}>
                 <label style={{ fontWeight: '800', color: '#0F2C59', fontSize: '0.9rem', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <FaDoorOpen style={{ color: '#2563EB' }} /> Phòng / Buồng Trực <span style={{ fontWeight: 'normal', color: '#94A3B8', fontSize: '0.8rem' }}>(Tùy chọn)</span>
                 </label>
@@ -1263,10 +1262,10 @@ const ReportPage = () => {
                   placeholder="VD: Phòng cấp cứu, Khu điều trị..."
                   value={headerData.room || ''}
                   onChange={(e) => setHeaderData({...headerData, room: e.target.value})}
-                  style={{ height: '46px', borderRadius: '10px' }}
+                  style={{ height: '44px', borderRadius: '10px', backgroundColor: '#FFFFFF' }}
                 />
               </div>
-              <div className="form-group">
+              <div className="form-group" style={{ margin: 0 }}>
                 <label style={{ fontWeight: '800', color: '#0F2C59', fontSize: '0.9rem', marginBottom: '0.4rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <FaClock style={{ color: '#2563EB' }} /> Thời Gian Ca Trực <span style={{ fontWeight: 'normal', color: '#94A3B8', fontSize: '0.8rem' }}>(Tùy chọn)</span>
                 </label>
@@ -1275,20 +1274,25 @@ const ReportPage = () => {
                   placeholder="VD: 07h00 - 07h00 (24/24)"
                   value={headerData.shiftTime || ''}
                   onChange={(e) => setHeaderData({...headerData, shiftTime: e.target.value})}
-                  style={{ height: '46px', borderRadius: '10px' }}
+                  style={{ height: '44px', borderRadius: '10px', backgroundColor: '#FFFFFF' }}
                 />
               </div>
             </div>
           </div>
 
           {/* Bottom Action Button */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '2px solid #F1F5F9', paddingTop: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', borderTop: '2px solid #F1F5F9', paddingTop: '1.5rem' }}>
+            {overtimeHasFieldErrors && (
+              <span style={{ color: '#DC2626', fontSize: '0.84rem', fontWeight: '700' }}>
+                ⚠️ {overtimeCheck.fieldErrors[0] || 'Vui lòng điền đủ Họ tên và khung Từ giờ – Đến giờ ở bảng Trực thêm giờ.'}
+              </span>
+            )}
             <button 
               type="button"
               onClick={handleNext}
-              disabled={!reportReady || cleanDoctorNames.length === 0}
+              disabled={!reportReady || cleanDoctorNames.length === 0 || overtimeHasFieldErrors}
               style={{
-                background: cleanDoctorNames.length === 0 
+                background: (cleanDoctorNames.length === 0 || overtimeHasFieldErrors) 
                   ? '#CBD5E1' 
                   : 'linear-gradient(135deg, #2563EB, #1D4ED8)',
                 color: '#FFFFFF',
@@ -1297,11 +1301,11 @@ const ReportPage = () => {
                 fontSize: '1.05rem',
                 fontWeight: '900',
                 borderRadius: '12px',
-                cursor: cleanDoctorNames.length === 0 ? 'not-allowed' : 'pointer',
+                cursor: (cleanDoctorNames.length === 0 || overtimeHasFieldErrors) ? 'not-allowed' : 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.65rem',
-                boxShadow: cleanDoctorNames.length === 0 ? 'none' : '0 8px 24px rgba(37, 99, 235, 0.35)',
+                boxShadow: (cleanDoctorNames.length === 0 || overtimeHasFieldErrors) ? 'none' : '0 8px 24px rgba(37, 99, 235, 0.35)',
                 transition: 'all 0.2s'
               }}
             >
@@ -1313,7 +1317,7 @@ const ReportPage = () => {
         /* ======================================================== */
         /* 5. STEP 2: SỐ LIỆU & CA BỆNH (BANNER KHOA RÕ RÀNG, CHUYÊN NGHIỆP) */
         /* ======================================================== */
-        <div className="animate-slide-up">
+        <div key="step-2" className="tab-stage-enter">
           {/* Department Hero Banner */}
           <div className="shift-summary" style={{
             backgroundColor: '#FFFFFF',
@@ -1532,14 +1536,16 @@ const ReportPage = () => {
             </button>
 
             {/* Main Submit Button with Aerodynamic Paper Plane Flight Physics */}
-            <SubmitReportButton
-              onClick={() => setShowConfirm(true)}
-              disabled={!reportReady || submitConflict}
-              isLocked={isLocked}
-              isSubmitting={submitting}
-              text="NỘP BÁO CÁO GIAO BAN NGAY"
-              size="large"
-            />
+            {canEditReport && (
+              <SubmitReportButton
+                onClick={handleOpenConfirm}
+                disabled={!reportReady || submitConflict}
+                isLocked={isLocked}
+                isSubmitting={submitting}
+                text="NỘP BÁO CÁO GIAO BAN NGAY"
+                size="large"
+              />
+            )}
           </div>
 
           {/* Confirm Submission Modal */}
@@ -1547,13 +1553,13 @@ const ReportPage = () => {
             isOpen={showConfirm}
             onClose={() => { if (!submitting) setShowConfirm(false); }}
             title="Xác Nhận Nộp Báo Cáo Giao Ban"
-            description={`Khoa: ${user?.departmentName} • Ngày báo cáo: ${formatDateDDMMYYYY(headerData.reportDate)}`}
+            description={`Khoa: ${activeDeptName} • Ngày báo cáo: ${formatDateDDMMYYYY(headerData.reportDate)}`}
             footer={(
               <>
                 <Button variant="secondary" onClick={() => setShowConfirm(false)} disabled={submitting}>
                   Hủy Bỏ
                 </Button>
-                <Button variant="success" loading={submitting} disabled={!reportReady || isLocked || submitConflict} onClick={handleSubmit}>
+                <Button variant="success" loading={submitting} disabled={!reportReady || isLocked || !canEditReport || submitConflict} onClick={handleSubmit}>
                   ✅ Đồng Ý & Nộp Báo Cáo
                 </Button>
               </>
@@ -1581,8 +1587,8 @@ const ReportPage = () => {
       {showPdfModal && (
         <DepartmentPrintView
           reportDate={headerData.reportDate}
-          departmentName={user?.departmentName || ''}
-          departmentCode={user?.departmentCode || ''}
+          departmentName={activeDeptName}
+          departmentCode={activeDeptCode}
           doctorName={finalDoctorNameStr || cleanDoctorName}
           nurseName={finalNurseNameStr}
           overtimeStaff={headerData.overtimeStaff || []}
@@ -1596,6 +1602,18 @@ const ReportPage = () => {
           onClose={() => setShowPdfModal(false)}
         />
       )}
+
+      {/* Self-service Monthly Overtime Reallocation Drawer (works after 08:30 lock) */}
+      <OvertimeMonthlyDrawer
+        isOpen={showOvertimeDrawer}
+        onClose={() => setShowOvertimeDrawer(false)}
+        departmentCode={activeDeptCode}
+        departmentName={activeDeptName}
+        initialMonth={(headerData.reportDate || '').slice(0, 7)}
+        onChanged={() => setOvertimeRefreshTick(t => t + 1)}
+      />
+
+      </div>
 
       {/* Hospital System Footer Section */}
       <Footer />

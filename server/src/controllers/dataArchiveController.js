@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { ageDays, manualTrashDates, restoredDates } = require('./archiveTrashController');
+const { normalizeOvertimeEntry } = require('../utils/overtimeUtils');
 let nodemailer;
 try {
   nodemailer = require('nodemailer');
@@ -231,16 +232,27 @@ exports.getArchiveDayDetails = async (req, res) => {
     reports.forEach(r => {
       const staffArr = parseJsonSafe(r.overtime_staff, []);
       staffArr.forEach(s => {
-        if (s && (s.staffName || s.staff_name)) {
+        const normalized = normalizeOvertimeEntry(s, {
+          reportDate: date,
+          defaultDepartmentCode: r.department_code,
+          defaultDepartmentName: r.department_name || r.department_code
+        });
+        if (normalized && normalized.staffName) {
           overtimeStaffList.push({
-            departmentCode: r.department_code,
-            departmentName: r.department_name,
+            departmentCode: normalized.departmentCode || r.department_code,
+            departmentName: normalized.departmentName || r.department_name || r.department_code,
+            reportDepartmentName: r.department_name || r.department_code,
+            date: normalized.date || date,
             doctorOnDuty: r.doctor_name,
             nurseOnDuty: r.nurse_name,
-            staffName: s.staffName || s.staff_name,
-            time: s.time || '',
+            staffName: normalized.staffName,
+            workContent: normalized.workContent || '',
+            startTime: normalized.startTime || '',
+            endTime: normalized.endTime || '',
+            hours: normalized.hours,
+            time: normalized.time || '',
             role: s.role || 'Tăng cường',
-            note: s.note || ''
+            note: normalized.workContent || s.note || ''
           });
         }
       });

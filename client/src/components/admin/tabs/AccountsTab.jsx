@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AuthContext } from '../../../contexts/AuthContext';
+import { hasPermission } from '../../../utils/permissions';
 import {
   FaCheck, FaClock, FaCopy, FaKey, FaLock, FaSearch, FaSync, FaTimes, FaTrashAlt,
   FaUnlockAlt, FaUserCircle, FaUsers, FaWifi
@@ -146,7 +148,7 @@ function ResetZaloContact({ phone, username }) {
   );
 }
 
-function AccountRow({ account, onAction, onChangeOwnPassword, showResetContact }) {
+function AccountRow({ account, onAction, onChangeOwnPassword, showResetContact, canEditAccounts, isAdmin }) {
   const suspended = account.status === 'suspended';
   const lock = suspended ? actions.unlock : actions.suspend;
   const LockIcon = lock.Icon;
@@ -185,7 +187,7 @@ function AccountRow({ account, onAction, onChangeOwnPassword, showResetContact }
       <td className="accounts-date" data-label="Ngày tạo">{dateText(account.created_at)}</td>
       <td className="accounts-actions-cell" data-label="Thao tác">
         <div className="accounts-actions">
-          {account.status === 'pending' && (
+          {canEditAccounts && account.status === 'pending' && (
             <>
               <button type="button" className="accounts-row-button accounts-approve" onClick={() => onAction('approve', account)} title="Duyệt tài khoản">
                 <FaCheck aria-hidden="true" /> Duyệt
@@ -195,19 +197,28 @@ function AccountRow({ account, onAction, onChangeOwnPassword, showResetContact }
               </button>
             </>
           )}
-          <button type="button" className="accounts-row-button" aria-label={account.current ? 'Đổi mật khẩu của tôi' : actions.reset.label}
-            title={account.current ? 'Đổi mật khẩu của tôi' : actions.reset.label}
-            onClick={() => account.current ? onChangeOwnPassword(account) : onAction('reset', account)}>
-            <FaKey aria-hidden="true" />
-          </button>
-          <button type="button" className="accounts-row-button" aria-label={lock.label} title={account.current ? 'Bạn đang sử dụng tài khoản này' : lock.label}
-            disabled={account.current} onClick={() => onAction(suspended ? 'unlock' : 'suspend', account)}>
-            <LockIcon aria-hidden="true" />
-          </button>
-          <button type="button" className="accounts-row-button accounts-remove" aria-label={deleteLabel}
-            title={deleteLabel} disabled={account.current || account.deleteProtected} onClick={() => onAction('remove', account)}>
-            <FaTrashAlt aria-hidden="true" />
-          </button>
+          {(account.current || canEditAccounts) && (
+            <button type="button" className="accounts-row-button" aria-label={account.current ? 'Đổi mật khẩu của tôi' : actions.reset.label}
+              title={account.current ? 'Đổi mật khẩu của tôi' : actions.reset.label}
+              onClick={() => account.current ? onChangeOwnPassword(account) : onAction('reset', account)}>
+              <FaKey aria-hidden="true" />
+            </button>
+          )}
+          {canEditAccounts && (
+            <button type="button" className="accounts-row-button" aria-label={lock.label} title={account.current ? 'Bạn đang sử dụng tài khoản này' : lock.label}
+              disabled={account.current} onClick={() => onAction(suspended ? 'unlock' : 'suspend', account)}>
+              <LockIcon aria-hidden="true" />
+            </button>
+          )}
+          {isAdmin && (
+            <button type="button" className="accounts-row-button accounts-remove" aria-label={deleteLabel}
+              title={deleteLabel} disabled={account.current || account.deleteProtected} onClick={() => onAction('remove', account)}>
+              <FaTrashAlt aria-hidden="true" />
+            </button>
+          )}
+          {!canEditAccounts && !account.current && (
+            <span style={{ fontSize: '0.76rem', color: '#94A3B8', fontWeight: 600 }}>Chỉ xem</span>
+          )}
         </div>
       </td>
     </tr>
@@ -228,6 +239,8 @@ const emptyMessages = {
 };
 
 export default function AccountsTab({ requestCount, onRequestsChanged }) {
+  const { user, isAdmin } = useContext(AuthContext);
+  const canEditAccounts = hasPermission(user, 'admin_accounts', 'edit');
   const newest = useRef(0);
   const [accounts, setAccounts] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -377,7 +390,7 @@ export default function AccountsTab({ requestCount, onRequestsChanged }) {
               </tr></thead>
               <tbody>
                 {visible.map(account => <AccountRow key={`${account.source}:${account.id}`} account={account}
-                  showResetContact={filter === 'reset'}
+                  showResetContact={filter === 'reset'} canEditAccounts={canEditAccounts} isAdmin={isAdmin}
                   onAction={(type, target) => setAction({ type, account: target })} onChangeOwnPassword={setOwnPassword} />)}
               </tbody>
             </table>

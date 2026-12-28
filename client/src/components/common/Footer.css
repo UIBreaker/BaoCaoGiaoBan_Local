@@ -1,0 +1,387 @@
+/* ==========================================================
+   UNIFIED EXECUTIVE SYSTEM FOOTER — TTYT KHU VỰC BÌNH LONG
+   Matches AccountHeader, Admin Sidebar & Profile Hero Cover
+   ========================================================== */
+
+.app-footer {
+  position: relative;
+  margin-top: auto;
+  background:
+    radial-gradient(50% 155% at 0% 0%, rgba(56, 139, 253, 0.18) 0%, transparent 62%),
+    radial-gradient(42% 145% at 100% 100%, rgba(16, 185, 129, 0.13) 0%, transparent 60%),
+    linear-gradient(96deg, #081529 0%, #0F2C59 56%, #133970 100%);
+  color: #E2E8F0;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: 0 -6px 24px rgba(7, 19, 40, 0.14);
+  font-family: var(--font-main, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+}
+
+/* Signature Medical Red → Royal Blue → Sky Trim */
+.app-footer::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  background: linear-gradient(90deg, #DC2626 0%, #2563EB 48%, #38BDF8 100%);
+  opacity: 0.92;
+}
+
+.app-footer-inner {
+  max-width: 1460px;
+  margin: 0 auto;
+  padding: 1.75rem 1.65rem 1.2rem;
+  box-sizing: border-box;
+}
+
+.app-footer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 1.85rem;
+  align-items: start;
+}
+
+/* Column 1: Hospital Brand Identity (Matches .acct-brand & .acct-crest) */
+.app-footer-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.app-footer-crest {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  padding: 3px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(147, 197, 253, 0.36), 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.app-footer-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 50%;
+  display: block;
+}
+
+.app-footer-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.app-footer-unit {
+  font-size: 0.94rem;
+  font-weight: 900;
+  color: #FFFFFF;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.25;
+}
+
+.app-footer-sub {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: #93C5FD;
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+}
+
+.app-footer-desc {
+  margin-top: 0.2rem;
+  font-size: 0.76rem;
+  color: rgba(203, 213, 225, 0.86);
+  line-height: 1.5;
+  max-width: 44ch;
+}
+
+/* Column Structure */
+.app-footer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.62rem;
+}
+
+.app-footer-col-title {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgba(147, 197, 253, 0.78);
+}
+
+/* Synced Version Button (Matches .acct-dept-pill / .admin-nav-item.is-active) */
+.app-footer-version-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.58rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(147, 197, 253, 0.3);
+  background: rgba(37, 99, 235, 0.22);
+  color: #FFFFFF;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.app-footer-version-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(37, 99, 235, 0.34);
+  border-color: rgba(147, 197, 253, 0.55);
+  box-shadow: 0 6px 18px rgba(7, 19, 40, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.app-footer-version-btn:focus-visible {
+  outline: 2px solid #93C5FD;
+  outline-offset: 2px;
+}
+
+.app-footer-version-main {
+  display: flex;
+  align-items: center;
+  gap: 0.62rem;
+  min-width: 0;
+}
+
+.app-footer-version-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  color: #7DD3FC;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.86rem;
+  flex-shrink: 0;
+}
+
+.app-footer-version-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  min-width: 0;
+}
+
+.app-footer-version-row {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+}
+
+.app-footer-version-tag {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #FFFFFF;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-footer-version-pill {
+  font-size: 0.58rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%);
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(14, 165, 233, 0.32);
+}
+
+.app-footer-version-pill.is-major {
+  background: linear-gradient(135deg, #EF4444 0%, #DC2626 100%);
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
+}
+
+.app-footer-version-date {
+  font-size: 0.71rem;
+  color: #BFDBFE;
+  font-weight: 500;
+  margin-top: 1px;
+}
+
+.app-footer-version-hint {
+  font-size: 0.71rem;
+  font-weight: 700;
+  color: #93C5FD;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+.app-footer-version-btn:hover .app-footer-version-hint {
+  color: #FFFFFF;
+  transform: translateX(2px);
+}
+
+/* Live Local Server Status Pill */
+.app-footer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.78rem;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.13);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  color: #A7F3D0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  width: fit-content;
+}
+
+.app-footer-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #22C55E;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25), 0 0 8px rgba(74, 222, 128, 0.65);
+  flex-shrink: 0;
+}
+
+/* Support & Author Glass Links (Matches .acct-nav-pill & .admin-profile-card) */
+.app-footer-links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.app-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.48rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  color: #E2E8F0;
+  text-decoration: none;
+  font-size: 0.79rem;
+  font-weight: 600;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.app-footer-link strong {
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.app-footer-link:hover {
+  transform: translateY(-1px);
+  border-color: rgba(147, 197, 253, 0.48);
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.app-footer-link:focus-visible {
+  outline: 2px solid #93C5FD;
+  outline-offset: 2px;
+}
+
+.app-footer-link-zalo-badge {
+  background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%);
+  color: #FFFFFF;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 5px;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.app-footer-link-icon {
+  font-size: 0.96rem;
+  color: #CBD5E1;
+  flex-shrink: 0;
+}
+
+.app-footer-link:hover .app-footer-link-icon {
+  color: #FFFFFF;
+}
+
+.app-footer-link-ext {
+  margin-left: auto;
+  font-size: 0.64rem;
+  color: rgba(148, 163, 184, 0.78);
+  flex-shrink: 0;
+}
+
+.app-footer-link:hover .app-footer-link-ext {
+  color: #93C5FD;
+}
+
+/* Bottom Legal & Platform Bar */
+.app-footer-bottom {
+  margin-top: 1.45rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+.app-footer-copyright strong {
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.app-footer-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  color: rgba(147, 197, 253, 0.84);
+  font-weight: 600;
+}
+
+.app-footer-platform-icon {
+  color: #38BDF8;
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .app-footer-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.4rem;
+  }
+
+  .app-footer-brand {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-footer-inner {
+    padding: 1.4rem 1rem 1.05rem;
+  }
+
+  .app-footer-grid {
+    grid-template-columns: 1fr;
+    gap: 1.15rem;
+  }
+
+  .app-footer-bottom {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.45rem;
+  }
+}

@@ -165,6 +165,12 @@ function Write-GiaoBanComplete([string] $label, [switch] $Compact) {
     Write-Host ''
 }
 
+function Test-GiaoBanServiceRunning {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    return [bool]((($listeners | Where-Object Port -eq 3019) -and ($listeners | Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' })) -or
+                  ($listeners | Where-Object { $_.Port -eq 33320 -and $_.Address.ToString() -eq '127.0.0.1' }))
+}
+
 function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
     $actions = @{
         '1' = @{ Title = 'SETUP DỰ ÁN'; Tag = 'CÀI ĐẶT'; Command = '-Setup'; Description = 'Chuẩn bị Node.js, MySQL, giao diện và cập nhật mã nguồn.' }
@@ -182,8 +188,7 @@ function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
         } else { $env:GIAOBAN_DATA_DIR }
         $ready = ($dataDir -and (Test-Path -LiteralPath (Join-Path $dataDir 'initialized') -PathType Leaf)) -or
                  (Test-Path -LiteralPath (Join-Path $runtime '.lan-trial\initialized') -PathType Leaf)
-        $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-        $running = ($listeners | Where-Object Port -eq 3019) -and ($listeners | Where-Object { $_.Port -eq 33319 -and $_.Address.ToString() -eq '127.0.0.1' })
+        $running = Test-GiaoBanServiceRunning
         if ($running) {
             Write-Host '  ●  DỊCH VỤ ĐANG CHẠY' -ForegroundColor Green -NoNewline
             Write-Host '   ·   https://giaoban-ttytbinhlong.local/' -ForegroundColor DarkCyan
@@ -194,8 +199,13 @@ function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
             Write-Host '  ○  CHƯA CÀI ĐẶT' -ForegroundColor DarkGray -NoNewline
             Write-Host '   ·   Chọn [1] để thiết lập máy chủ lần đầu' -ForegroundColor Gray
         }
+        $actions['5'] = if ($running) {
+            @{ Title = 'DỪNG DỊCH VỤ'; Tag = 'TẮT DỊCH VỤ'; Command = '-Stop'; Description = 'Tắt web Giao ban, HTTPS nội bộ và MySQL an toàn.' }
+        } else {
+            @{ Title = 'THOÁT'; Tag = 'ĐÓNG'; Command = $null; Description = 'Dịch vụ đang tắt. Chọn [5] để đóng bảng điều khiển.' }
+        }
         Write-Host ''
-        foreach ($key in '1','2','3','4') {
+        foreach ($key in '1','2','3','4','5') {
             $action = $actions[$key]
             Write-Host "  [$key]  " -ForegroundColor Cyan -NoNewline
             Write-Host $action.Title.PadRight(26) -ForegroundColor White -NoNewline
@@ -207,12 +217,12 @@ function Show-GiaoBanMenu([string] $launcher, [string] $runtime) {
         Write-Host '  [0]  Đóng bảng điều khiển' -ForegroundColor Gray
         do {
             Write-Host ''
-            Write-Host '  Chọn tác vụ (0–4)  ›  ' -ForegroundColor Cyan -NoNewline
+            Write-Host '  Chọn tác vụ (0–5)  ›  ' -ForegroundColor Cyan -NoNewline
             $line = [Console]::ReadLine()
             if ($null -eq $line) { return }
             $choice = $line.Trim()
-            if ($choice -eq '0') { return }
-            if (!$actions.ContainsKey($choice)) { Write-Host '  Nhập số từ 0 đến 4 rồi nhấn Enter.' -ForegroundColor Yellow }
+            if ($choice -eq '0' -or ($choice -eq '5' -and !$running)) { return }
+            if (!$actions.ContainsKey($choice)) { Write-Host '  Nhập số từ 0 đến 5 rồi nhấn Enter.' -ForegroundColor Yellow }
         } until ($actions.ContainsKey($choice))
         $action = $actions[$choice]
         if ($interactive) { Clear-Host }

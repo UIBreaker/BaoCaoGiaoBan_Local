@@ -1,4 +1,4 @@
-﻿param([switch] $Menu, [switch] $Start, [switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
+﻿param([switch] $Menu, [switch] $Start, [switch] $Stop, [switch] $Tray, [switch] $Setup, [switch] $Backup, [switch] $RestoreBackup)
 
 $ErrorActionPreference = 'Stop'
 if (!$Tray) {
@@ -391,6 +391,39 @@ function Open-RestoredReport {
     Write-Host '  Dịch vụ chạy nền sau khi đóng cửa sổ này. Nhấp phải logo Giao ban cạnh đồng hồ để tắt.' -ForegroundColor Gray
 }
 
+function Stop-RestoredReport {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    $watchdog = $listeners | Where-Object { $_.Port -eq 33320 -and $_.Address.ToString() -eq '127.0.0.1' }
+    if (!$watchdog) {
+        if ($listeners | Where-Object Port -in 33319, 33321, 3019) {
+            throw 'Không tìm thấy watchdog (cổng 33320), nhưng web hoặc MySQL vẫn đang chiếm cổng.'
+        }
+        Write-Host '  Dịch vụ hiện đang tắt.' -ForegroundColor Yellow
+        return
+    }
+    $node = Join-Path $env:GIAOBAN_DATA_DIR 'tools\node\node.exe'
+    if (!(Test-Path -LiteralPath $node -PathType Leaf)) { $node = Find-OperationsNode $project }
+    if (!$node) { throw 'Thiếu Node.js. Hãy chọn [1] Setup dự án.' }
+    $uiLog = Join-Path $env:GIAOBAN_DATA_DIR 'logs\launcher-ui.log'
+    Write-GiaoBanStep 1 2 'Gửi lệnh tắt web, HTTPS và MySQL an toàn' -Compact
+    $stopResult = Invoke-GiaoBanProcess $node @((Join-Path $restore 'lan-trial\operations\run.cjs'), 'stop') $restore $uiLog 'Dừng dịch vụ Giao ban an toàn'
+    if ($stopResult.ExitCode -ne 0) {
+        $detail = ($stopResult.ErrorOutput -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' '
+        throw $(if ($detail) { "Không dừng được dịch vụ Giao ban: $detail" } else { 'Không dừng được dịch vụ Giao ban. Xem nhật ký logs\watchdog.log.' })
+    }
+    Write-GiaoBanStep 2 2 'Xác nhận đã giải phóng các cổng dịch vụ' -Compact
+    $waitStart = Get-Date
+    $deadline = $waitStart.AddSeconds(20)
+    while ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -in 33319, 33320, 33321, 3019) {
+        if ((Get-Date) -ge $deadline) { throw 'Dịch vụ hoặc MySQL vẫn đang chiếm cổng 33319/3019. Xem nhật ký logs\watchdog.log.' }
+        Write-GiaoBanActivity 'Đợi MySQL và HTTPS đóng cổng' $waitStart
+        Start-Sleep -Milliseconds 200
+    }
+    Write-GiaoBanDone 'Đã giải phóng cổng MySQL và HTTPS' ((Get-Date) - $waitStart)
+    Write-GiaoBanComplete 'ĐÃ DỪNG DỊCH VỤ GIAO BAN' -Compact
+    Write-Host '  Máy tính và điện thoại sẽ ngừng truy cập cho đến khi bạn chọn [2] để chạy lại.' -ForegroundColor Gray
+}
+
 if ($Menu) {
     Show-GiaoBanMenu $PSCommandPath $restore
     exit 0
@@ -412,6 +445,8 @@ try {
         Run-OperationsBackup $project $restore -Import:$RestoreBackup
     } elseif ($Setup) {
         Prepare-OperationsProject $project $restore
+    } elseif ($Stop) {
+        Stop-RestoredReport
     } else {
         Open-RestoredReport
     }

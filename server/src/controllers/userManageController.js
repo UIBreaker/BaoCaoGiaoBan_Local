@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const { randomBytes } = require('node:crypto');
 const pool = require('../config/db');
 const { findLogin, sessionData } = require('./authController');
+const { loadUserPermissions } = require('../config/permissionCatalog');
 const { accountKey, onlineAccounts } = require('../services/accountPresence');
 const officialDepartments = require('../config/officialDepartments');
 
@@ -164,10 +165,17 @@ const changePassword = async (req, res, next) => {
       return res.status(409).json({ success: false, error: 'Tài khoản vừa thay đổi. Vui lòng thử lại.' });
     }
 
+    const permissions = await loadUserPermissions(pool, {
+      id: account.id,
+      source,
+      role: account.role,
+      departmentCode: account.department_code
+    });
+
     res.set('Cache-Control', 'no-store').json({
       success: true,
       message: 'Đổi mật khẩu thành công!',
-      data: sessionData({ ...account, auth_version: account.auth_version + 1 }, source)
+      data: sessionData({ ...account, auth_version: account.auth_version + 1 }, source, permissions)
     });
   } catch (error) {
     next(error);

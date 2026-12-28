@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { hydrateOvertimeEntry, formatDateVN, roundHours } from '../utils/overtimeUtils';
 
 const DEPARTMENT_ORDER = [
   'lck', 'xn', 'cdha', 'hscc_tnt', 'noi', 'nhi',
@@ -688,6 +689,96 @@ export const generateAndDownloadHospitalExcel = async (date, detailedReports = [
     cRowIdx++;
   }
   applyBorders(wsCases, startCrRow, cRowIdx - 1, 1, 8);
+
+  // =========================================================================
+  // SHEET 4: NHÂN SỰ TRỰC THÊM GIỜ / TĂNG CƯỜNG (7 CỘT CHUẨN)
+  // =========================================================================
+  const wsOvertime = workbook.addWorksheet('4. Trực Thêm Giờ', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1 }
+  });
+
+  wsOvertime.mergeCells('A1:G1');
+  wsOvertime.getCell('A1').value = `BẢNG THEO DÕI NHÂN SỰ TRỰC THÊM GIỜ / TĂNG CƯỜNG — NGÀY ${formatDateVN(date)}`;
+  wsOvertime.getCell('A1').font = { name: 'Arial', size: 12, bold: true, color: { argb: 'FF0F2C59' } };
+  wsOvertime.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  wsOvertime.getRow(1).height = 24;
+
+  wsOvertime.mergeCells('A3:A4');
+  wsOvertime.mergeCells('B3:B4');
+  wsOvertime.mergeCells('C3:C4');
+  wsOvertime.mergeCells('D3:D4');
+  wsOvertime.mergeCells('E3:G3');
+  wsOvertime.getCell('A3').value = 'Họ và tên';
+  wsOvertime.getCell('B3').value = 'Đơn vị\n(Khoa)';
+  wsOvertime.getCell('C3').value = 'Ngày tháng';
+  wsOvertime.getCell('D3').value = 'Nội dung công việc';
+  wsOvertime.getCell('E3').value = 'Thời gian làm thêm';
+  wsOvertime.getCell('E4').value = 'Từ giờ';
+  wsOvertime.getCell('F4').value = 'Đến giờ';
+  wsOvertime.getCell('G4').value = 'Tổng số\ngiờ';
+
+  [3, 4].forEach(rNum => {
+    const r = wsOvertime.getRow(rNum);
+    r.height = 22;
+    for (let c = 1; c <= 7; c++) {
+      const cell = r.getCell(c);
+      cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0F2C59' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c >= 5 ? 'FFFEF3C7' : 'FFF1F5F9' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    }
+  });
+
+  let otRowIdx = 5;
+  let otTotal = 0;
+  sortedReports.forEach(report => {
+    const deptName = DEPARTMENT_MAP[report.department_code] || report.department_name || report.department_code;
+    const list = Array.isArray(report.overtime_staff) ? report.overtime_staff : [];
+    list.forEach(rawOt => {
+      const ot = hydrateOvertimeEntry(rawOt, {
+        reportDate: date,
+        defaultDepartmentCode: report.department_code,
+        defaultDepartmentName: deptName
+      });
+      if (!ot.staffName) return;
+      if (ot.hours !== null) otTotal = roundHours(otTotal + ot.hours);
+      const r = wsOvertime.getRow(otRowIdx++);
+      r.getCell(1).value = ot.staffName;
+      r.getCell(2).value = ot.departmentName || deptName;
+      r.getCell(3).value = formatDateVN(ot.date || date);
+      r.getCell(4).value = ot.workContent || '—';
+      r.getCell(5).value = ot.startTime || '—';
+      r.getCell(6).value = ot.endTime || '—';
+      r.getCell(7).value = ot.hours !== null ? ot.hours : (ot.time || '—');
+      r.getCell(1).font = { bold: true };
+      r.getCell(7).font = { bold: true };
+      [3, 5, 6, 7].forEach(c => { r.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' }; });
+      [1, 2, 4].forEach(c => { r.getCell(c).alignment = { vertical: 'middle', wrapText: true }; });
+      r.height = 22;
+    });
+  });
+
+  if (otRowIdx === 5) {
+    wsOvertime.mergeCells('A5:G5');
+    wsOvertime.getCell('A5').value = 'Không có nhân sự trực thêm giờ / tăng cường trong ngày.';
+    wsOvertime.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle' };
+    wsOvertime.getRow(5).height = 22;
+    otRowIdx = 6;
+  } else {
+    wsOvertime.mergeCells(`A${otRowIdx}:F${otRowIdx}`);
+    wsOvertime.getCell(`A${otRowIdx}`).value = 'TỔNG CỘNG';
+    wsOvertime.getCell(`A${otRowIdx}`).alignment = { horizontal: 'right', vertical: 'middle' };
+    wsOvertime.getCell(`A${otRowIdx}`).font = { bold: true };
+    wsOvertime.getCell(`G${otRowIdx}`).value = otTotal;
+    wsOvertime.getCell(`G${otRowIdx}`).alignment = { horizontal: 'center', vertical: 'middle' };
+    wsOvertime.getCell(`G${otRowIdx}`).font = { bold: true };
+    wsOvertime.getRow(otRowIdx).height = 24;
+    otRowIdx++;
+  }
+  applyBorders(wsOvertime, 3, otRowIdx - 1, 1, 7);
+  wsOvertime.columns = [
+    { width: 28 }, { width: 26 }, { width: 14 }, { width: 38 }, { width: 12 }, { width: 12 }, { width: 14 }
+  ];
 
   // Write to buffer and trigger browser download
   const buffer = await workbook.xlsx.writeBuffer();

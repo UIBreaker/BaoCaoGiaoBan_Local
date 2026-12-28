@@ -47,5 +47,22 @@ try {
     $colorImage.Save((Join-Path $qa 'running.png'))
     $monoImage.Save((Join-Path $qa 'stopped.png'))
 } finally { $colorImage.Dispose(); $monoImage.Dispose(); $color.Dispose(); $mono.Dispose() }
-Write-Output 'PASS: Windows quoting, Unicode, failure exit codes, async pipes, logs and npm; running logo is colored, stopped logo is grayscale, corners are transparent.'
+
+$stubLauncher = Join-Path $qa 'stub-launcher.ps1'
+$calledLog = Join-Path $qa 'called.txt'
+[IO.File]::WriteAllText($stubLauncher, "param([switch]`$Stop); if (`$Stop) { [IO.File]::AppendAllText('$($calledLog.Replace("'","''"))', 'STOP' + `"``n`") }", [Text.UTF8Encoding]::new($true))
+$psExe = Join-Path $PSHOME 'powershell.exe'
+$uiScript = Join-Path $PSScriptRoot 'terminal-ui.ps1'
+
+# When service is stopped, pressing 5 exits without invoking the launcher.
+$stoppedMenu = Invoke-GiaoBanProcess $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ". '$($uiScript.Replace("'","''"))'; function Test-GiaoBanServiceRunning { `$false }; Show-GiaoBanMenu '$($stubLauncher.Replace("'","''"))' '$($qa.Replace("'","''"))'") $project $log 'Menu option 5 when stopped' -StandardInput "6`n5"
+if ($stoppedMenu.ExitCode -ne 0 -or (Test-Path -LiteralPath $calledLog)) { throw 'Option 5 must exit without calling launcher when service is stopped.' }
+
+# When service is running, pressing 5 invokes the launcher with -Stop.
+$runningMenu = Invoke-GiaoBanProcess $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ". '$($uiScript.Replace("'","''"))'; function Test-GiaoBanServiceRunning { `$true }; Show-GiaoBanMenu '$($stubLauncher.Replace("'","''"))' '$($qa.Replace("'","''"))'") $project $log 'Menu option 5 when running' -StandardInput "5`n"
+if ($runningMenu.ExitCode -ne 0 -or !(Test-Path -LiteralPath $calledLog) -or [IO.File]::ReadAllText($calledLog).Trim() -ne 'STOP') {
+    throw 'Option 5 must invoke -Stop when service is running.'
+}
+
+Write-Output 'PASS: Windows quoting, Unicode, failure exit codes, async pipes, logs, menu option 5 and npm; running logo is colored, stopped logo is grayscale, corners are transparent.'
 Write-Output $qa

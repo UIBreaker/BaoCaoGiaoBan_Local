@@ -502,13 +502,23 @@ label {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes slideUp {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tabStageEnter {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tabChildCascade {
+  from { opacity: 0; transform: translate3d(0, 11px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes pulse {
@@ -516,8 +526,72 @@ label {
   50% { transform: scale(1.3); opacity: 0.7; }
 }
 
-.animate-fade-in { animation: fadeIn 0.4s ease-out forwards; }
-.animate-slide-up { animation: slideUp 0.4s ease-out forwards; }
+.animate-fade-in { animation: fadeIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.animate-slide-up { animation: slideUp 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+/* Unified smooth tab entrance (respects visual effects mode: full / reduced / off) */
+.tab-stage-enter {
+  animation: tabStageEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.tab-stage-enter > * > :nth-child(1):not([role="dialog"]):not(.ui-modal-overlay):not(.prof-modal-backdrop) {
+  animation: tabChildCascade 0.30s cubic-bezier(0.22, 1, 0.36, 1) 0.015s backwards;
+}
+.tab-stage-enter > * > :nth-child(2):not([role="dialog"]):not(.ui-modal-overlay):not(.prof-modal-backdrop) {
+  animation: tabChildCascade 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.055s backwards;
+}
+.tab-stage-enter > * > :nth-child(3):not([role="dialog"]):not(.ui-modal-overlay):not(.prof-modal-backdrop) {
+  animation: tabChildCascade 0.34s cubic-bezier(0.22, 1, 0.36, 1) 0.095s backwards;
+}
+.tab-stage-enter > * > :nth-child(n+4):not([role="dialog"]):not(.ui-modal-overlay):not(.prof-modal-backdrop) {
+  animation: tabChildCascade 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.13s backwards;
+}
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > *,
+.tab-stage-enter > .ot-dept-section {
+  animation: tabChildCascade 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > :nth-child(1) { animation-delay: 0.02s; }
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > :nth-child(2) { animation-delay: 0.045s; }
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > :nth-child(3) { animation-delay: 0.07s; }
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > :nth-child(4) { animation-delay: 0.095s; }
+.tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > :nth-child(n+5) { animation-delay: 0.12s; }
+
+/* Visual Effects Mode: REDUCED (soft fade only, no heavy blur/stagger) */
+:root[data-effects-mode="reduced"] .tab-stage-enter > * > *,
+:root[data-effects-mode="reduced"] .tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > *,
+:root[data-effects-mode="reduced"] .tab-stage-enter > .ot-dept-section {
+  animation: none !important;
+}
+:root[data-effects-mode="reduced"] .tab-stage-enter {
+  animation: fadeIn 0.18s ease-out backwards;
+}
+:root[data-effects-mode="reduced"] .auth-glass-surface {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Visual Effects Mode: OFF (UltraViewer / RDP anti-flicker — zero animations & zero blur) */
+:root[data-effects-mode="off"] *,
+:root[data-effects-mode="off"] *::before,
+:root[data-effects-mode="off"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-effects-mode="off"] .spinner {
+  animation-duration: 1s !important;
+  animation-iteration-count: infinite !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-stage-enter,
+  .tab-stage-enter > * > *,
+  .tab-stage-enter :is(.admin-dept-grid, .ot-person-grid, .prof-grants-grid, .ot-kpi-grid) > *,
+  .tab-stage-enter > .ot-dept-section {
+    animation: none !important;
+  }
+}
 
 /* ==========================================================
    MOBILE RESPONSIVE — Tối ưu 100% cho màn hình điện thoại
@@ -1443,6 +1517,9 @@ input:focus, textarea:focus, select:focus { box-shadow: var(--focus-ring); }
   .shift-date > div { min-width: 0 !important; }
   .shift-overtime { grid-template-columns: minmax(0, 1fr) auto !important; }
   .shift-overtime > :first-child { grid-column: 1 / -1; }
+  .overtime-entry-row1, .overtime-entry-row2 { grid-template-columns: minmax(0, 1fr) !important; }
+  .overtime-time-fields { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .overtime-time-fields > :last-child { grid-column: 1 / -1; }
   .shift-section-picker {
     display: block; margin-bottom: .75rem; font-weight: 650; color: #17477a;
     border-color: #bdd1e7; background-color: #f7faff;

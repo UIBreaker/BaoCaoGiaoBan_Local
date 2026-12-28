@@ -45,7 +45,8 @@ export const AuthProvider = ({ children }) => {
           position: userData.position || '',
           signature_url: userData.signature_url || '',
           bio: userData.bio || '',
-          source: userData.source
+          source: userData.source,
+          permissions: userData.permissions || {}
         };
         setUser(fullUser);
         localStorage.setItem('user_profile', JSON.stringify(fullUser));
@@ -148,7 +149,8 @@ export const AuthProvider = ({ children }) => {
         position: userData.position || '',
         signature_url: userData.signature_url || '',
         bio: userData.bio || '',
-        source: userData.source
+        source: userData.source,
+        permissions: userData.permissions || {}
       };
       setUser(fullUser);
       localStorage.setItem('user_profile', JSON.stringify(fullUser));

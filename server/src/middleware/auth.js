@@ -1,7 +1,26 @@
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { hasPagePermission, defaultPermissionsForUser, resolveEffectivePermissions } = require('../config/permissionCatalog');
 
 const JWT_SECRET = process.env.JWT_SECRET;
+
+async function fetchEffectivePermissions(user) {
+  if (String(user.role || '').toLowerCase() === 'admin') {
+    return defaultPermissionsForUser(user);
+  }
+  try {
+    const [rows] = await pool.execute(
+      'SELECT page_key, actions_json, department_scope FROM user_permissions WHERE account_source = ? AND account_id = ?',
+      [user.source, user.userId]
+    );
+    return resolveEffectivePermissions(user, rows);
+  } catch (err) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      return defaultPermissionsForUser(user);
+    }
+    throw err;
+  }
+}
 
 const auth = async (req, res, next) => {
   let decoded;
@@ -25,7 +44,9 @@ const auth = async (req, res, next) => {
       [table, decoded.userId, decoded.username]
     );
     if (!user || user.auth_version !== (decoded.authVersion ?? 0)) return invalidSession();
-    req.user = { ...decoded, source, role: user.role, departmentCode: user.department_code, authVersion: user.auth_version };
+    const baseUser = { ...decoded, source, role: user.role, departmentCode: user.department_code, authVersion: user.auth_version };
+    baseUser.permissions = await fetchEffectivePermissions(baseUser);
+    req.user = baseUser;
     next();
   } catch (error) {
     next(error);
@@ -37,4 +58,12 @@ const adminOnly = (req, res, next) => {
   res.status(403).json({ success: false, error: 'Chỉ quản trị viên mới có quyền thực hiện thao tác này.' });
 };
 
-module.exports = { auth, adminOnly, requireAdmin: adminOnly };
+const requirePermission = (pageKey, action = 'view') => (req, res, next) => {
+  if (hasPagePermission(req.user, pageKey, action)) return next();
+  res.status(403).json({
+    success: false,
+    error: 'Tài khoản của bạn chưa được cấp quyền thực hiện chức năng này.'
+  });
+};
+
+module.exports = { auth, adminOnly, requireAdmin: adminOnly, requirePermission };

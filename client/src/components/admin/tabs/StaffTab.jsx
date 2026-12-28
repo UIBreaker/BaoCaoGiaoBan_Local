@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { AuthContext } from '../../../contexts/AuthContext';
+import { hasPermission } from '../../../utils/permissions';
 import {
   FaUsers,
   FaUserMd,
@@ -55,6 +57,8 @@ const DEPARTMENT_ORDER = [
 ];
 
 const StaffTab = () => {
+  const { user } = useContext(AuthContext);
+  const canEditStaff = hasPermission(user, 'admin_staff', 'edit');
   const [mounted, setMounted] = useState(false);
   const [staffList, setStaffList] = useState([]);
   const [loadingStaff, setLoadingStaff] = useState(false);
@@ -397,26 +401,28 @@ const StaffTab = () => {
             <FaSync className={loadingStaff ? 'spinner' : ''} size={11} /> Làm mới
           </button>
 
-          <button
-            type="button"
-            onClick={handleOpenAddStaff}
-            style={{
-              backgroundColor: '#2563EB',
-              color: '#FFFFFF',
-              border: 'none',
-              borderRadius: '8px',
-              padding: '0.48rem 0.95rem',
-              fontWeight: '800',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)'
-            }}
-          >
-            <FaPlus size={11} /> Thêm Nhân Sự
-          </button>
+          {canEditStaff && (
+            <button
+              type="button"
+              onClick={handleOpenAddStaff}
+              style={{
+                backgroundColor: '#2563EB',
+                color: '#FFFFFF',
+                border: 'none',
+                borderRadius: '8px',
+                padding: '0.48rem 0.95rem',
+                fontWeight: '800',
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)'
+              }}
+            >
+              <FaPlus size={11} /> Thêm Nhân Sự
+            </button>
+          )}
         </div>
       </div>
 
@@ -569,6 +575,7 @@ const StaffTab = () => {
                       </td>
 
                       <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
+                        {canEditStaff ? (
                         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.4rem' }}>
                           <button
                             type="button"
@@ -612,6 +619,9 @@ const StaffTab = () => {
                             <FaTrash size={10} /> Xóa
                           </button>
                         </div>
+                        ) : (
+                          <span style={{ fontSize: '0.75rem', color: '#94A3B8', fontWeight: 600 }}>Chỉ xem</span>
+                        )}
                       </td>
                     </tr>
                   );

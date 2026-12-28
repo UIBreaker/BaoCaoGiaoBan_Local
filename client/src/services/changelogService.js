@@ -1,10 +1,19 @@
 import api from './api';
+import { APP_VERSION, APP_VERSION_TAG, APP_RELEASE_DATE } from '../config/version';
+
+export const CHANGELOG_UPDATED_EVENT = 'app:changelog-updated';
+
+const notifyChangelogUpdated = (data) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CHANGELOG_UPDATED_EVENT, { detail: data || null }));
+  }
+};
 
 // Fallback constant in case of offline/network issues
 export const DEFAULT_V2_CHANGELOG = {
-  version: '2.0.0',
-  title: 'NHẬT KÝ PHIÊN BẢN v2.0.0',
-  release_date: 'Tháng 08/2026',
+  version: APP_VERSION,
+  title: `NHẬT KÝ PHIÊN BẢN ${APP_VERSION_TAG}`,
+  release_date: APP_RELEASE_DATE,
   author: 'Nguyễn Vũ Nhật Nam (Phòng KHNV)',
   is_major: true,
   summary: 'Chào mừng đến với Phiên bản 2.0.0 Siêu Cấp! Toàn bộ hệ thống giao ban đã được nâng cấp toàn diện từ nền tảng v1.37.5 lên v2.0.0.',
@@ -122,12 +131,14 @@ export const changelogService = {
   // Admin endpoint
   publishChangelog: async (data) => {
     const res = await api.post('/admin/changelog', data);
+    if (res.data?.success) notifyChangelogUpdated(res.data.data);
     return res.data;
   },
 
   // Admin endpoint
   deleteChangelog: async (id) => {
     const res = await api.delete(`/admin/changelog/${id}`);
+    if (res.data?.success) notifyChangelogUpdated(null);
     return res.data;
   }
 };

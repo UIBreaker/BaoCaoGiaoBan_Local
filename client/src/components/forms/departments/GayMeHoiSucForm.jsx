@@ -1,14 +1,41 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { FaCalculator } from 'react-icons/fa';
 
-const GayMeHoiSucForm = ({ formData, setFormData }) => {
+const SURGERY_COUNT_FIELDS = ['cc_ctch', 'cc_ngoaiTH', 'cc_san', 'ct_ctch', 'ct_ngoaiTH', 'ct_san'];
+
+const GayMeHoiSucForm = ({ formData = {}, setFormData = () => {} }) => {
+  const safeData = formData || {};
+  const autoTotal = SURGERY_COUNT_FIELDS.reduce((sum, field) => sum + (Number(safeData[field]) || 0), 0);
+  const hasAnyBreakdown = SURGERY_COUNT_FIELDS.some(field => safeData[field] !== undefined && safeData[field] !== '');
+
+  useEffect(() => {
+    if (!hasAnyBreakdown || safeData.manualTongSoCaMo) return;
+    if (safeData.tongSoCaMo !== autoTotal) {
+      setFormData(prev => ({ ...(prev || {}), tongSoCaMo: autoTotal }));
+    }
+  }, [hasAnyBreakdown, safeData.manualTongSoCaMo, safeData.tongSoCaMo, autoTotal, setFormData]);
+
   const handleChange = (field, value) => {
-    setFormData({ ...formData, [field]: value });
+    const updated = { ...safeData, [field]: value };
+    if (field === 'tongSoCaMo') {
+      if (value === '') {
+        delete updated.manualTongSoCaMo;
+      } else {
+        updated.manualTongSoCaMo = true;
+      }
+    } else if (SURGERY_COUNT_FIELDS.includes(field) && !updated.manualTongSoCaMo) {
+      updated.tongSoCaMo = SURGERY_COUNT_FIELDS.reduce((sum, f) => sum + (Number(updated[f]) || 0), 0);
+    }
+    setFormData(updated);
   };
 
-  const calculateTotal = () => {
-    const cc = ['cc_ctch', 'cc_ngoaiTH', 'cc_san'].reduce((sum, field) => sum + (Number(formData[field]) || 0), 0);
-    const ct = ['ct_ctch', 'ct_ngoaiTH', 'ct_san'].reduce((sum, field) => sum + (Number(formData[field]) || 0), 0);
-    return cc + ct;
+  const resetAutoTotal = () => {
+    setFormData(prev => {
+      const copy = { ...(prev || {}) };
+      delete copy.manualTongSoCaMo;
+      copy.tongSoCaMo = autoTotal;
+      return copy;
+    });
   };
 
   return (
@@ -31,12 +58,23 @@ const GayMeHoiSucForm = ({ formData, setFormData }) => {
         <h3 className="section-title">THỐNG KÊ CA PHẪU THUẬT (MỔ)</h3>
         
         <div className="form-group full-width" style={{ marginBottom: '1.25rem' }}>
-          <label>Tổng số ca mổ (Cấp cứu + Chương trình)</label>
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Tổng số ca mổ (Cấp cứu + Chương trình)</span>
+            {safeData.manualTongSoCaMo && (
+              <button
+                type="button"
+                onClick={resetAutoTotal}
+                style={{ background: 'none', border: 'none', color: 'var(--brand-blue-light)', cursor: 'pointer', fontSize: '0.78rem', textDecoration: 'underline', fontWeight: 700 }}
+              >
+                <FaCalculator /> Tính tự động
+              </button>
+            )}
+          </label>
           <input 
             type="number" 
             min="0" 
             step="1" 
-            value={formData.tongSoCaMo !== undefined ? formData.tongSoCaMo : calculateTotal()} 
+            value={safeData.tongSoCaMo !== undefined && safeData.tongSoCaMo !== '' ? safeData.tongSoCaMo : autoTotal} 
             onChange={(e) => handleChange('tongSoCaMo', e.target.value)} 
             placeholder="Tự động tính hoặc nhập tay số ca mổ"
           />

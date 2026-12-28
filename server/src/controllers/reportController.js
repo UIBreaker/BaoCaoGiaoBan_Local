@@ -1,6 +1,158 @@
 const pool = require('../config/db');
 const { promisify } = require('node:util');
 const compressSnapshot = promisify(require('node:zlib').gzip);
+const { hasPagePermission } = require('../config/permissionCatalog');
+const {
+  MAX_MONTHLY_OVERTIME_HOURS,
+  normalizeOvertimeEntry,
+  parseJsonArraySafe,
+  resolvePersonKey,
+  roundHours,
+  toISODateString,
+  validateMonthlyOvertimeQuota
+} = require('../utils/overtimeUtils');
+const { applyOvertimeReallocations } = require('../utils/overtimeReallocation');
+
+function getMonthBounds(dateStr) {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(dateStr || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  const start = `${match[1]}-${match[2]}-01`;
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const endExclusive = `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+  return {
+    month: `${match[1]}-${match[2]}`,
+    monthLabel: `${match[2]}/${match[1]}`,
+    start,
+    endExclusive
+  };
+}
+
+async function loadMonthlyOvertimeContext(executor, reportDate, excludeDepartmentCode = '', excludeReportDate = '') {
+  const bounds = getMonthBounds(reportDate);
+  if (!bounds) return null;
+  const [staffRows] = await executor.execute(
+    `SELECT s.id, s.full_name, s.department, s.certificate, s.position,
+            COALESCE(u.department_name, s.department) AS department_name
+     FROM staff_members s
+     LEFT JOIN users u ON s.department = u.department_code`
+  );
+  const [monthReports] = await executor.execute(
+    `SELECT r.id, r.department_code,
+            COALESCE(u.department_name, r.department_code) AS department_name,
+            r.report_date, r.overtime_staff
+     FROM reports r
+     LEFT JOIN users u ON r.department_code = u.department_code
+     WHERE r.report_date >= ? AND r.report_date < ? AND r.overtime_staff IS NOT NULL`,
+    [bounds.start, bounds.endExclusive]
+  );
+
+  let activeReallocations = [];
+  let monthLock = { monthKey: bounds.month, isLocked: false, lockedBy: null, lockedAt: null };
+  try {
+    const [reallocRows] = await executor.execute(
+      `SELECT * FROM overtime_reallocations WHERE month_key = ? AND status = 'active' ORDER BY id ASC`,
+      [bounds.month]
+    );
+    activeReallocations = reallocRows || [];
+  } catch (err) {
+    if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
+  try {
+    const [lockRows] = await executor.execute(
+      `SELECT month_key, is_locked, locked_by, locked_at FROM overtime_month_locks WHERE month_key = ?`,
+      [bounds.month]
+    );
+    if (lockRows && lockRows[0]) {
+      monthLock = {
+        monthKey: lockRows[0].month_key,
+        isLocked: Number(lockRows[0].is_locked) === 1,
+        lockedBy: lockRows[0].locked_by || null,
+        lockedAt: lockRows[0].locked_at || null
+      };
+    }
+  } catch (err) {
+    if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
+
+  const baseEntries = [];
+  for (const report of monthReports) {
+    const rDate = toISODateString(report.report_date);
+    const rDept = String(report.department_code || '');
+    if (excludeDepartmentCode && excludeReportDate && rDept === excludeDepartmentCode && rDate === excludeReportDate) {
+      continue;
+    }
+    const items = parseJsonArraySafe(report.overtime_staff);
+    items.forEach((rawItem, idx) => {
+      const item = normalizeOvertimeEntry(rawItem, {
+        reportDate: rDate,
+        defaultDepartmentCode: rDept,
+        defaultDepartmentName: report.department_name || rDept,
+        staffDirectory: staffRows
+      });
+      if (!item || item.hours === null || !item.staffName) return;
+      const personKey = resolvePersonKey(item, staffRows);
+      if (!personKey) return;
+      baseEntries.push({
+        id: `${report.id || 0}-${idx}-0`,
+        reportId: report.id || 0,
+        sourceEntryIndex: idx,
+        sourceSubIndex: 0,
+        departmentCode: rDept,
+        departmentName: report.department_name || item.departmentName || rDept,
+        reportDate: rDate,
+        staffId: item.staffId,
+        staffName: item.staffName,
+        certificate: item.certificate || '',
+        personKey,
+        startTime: item.startTime || '',
+        endTime: item.endTime || '',
+        hours: item.hours,
+        workContent: item.workContent || ''
+      });
+    });
+  }
+
+  const effectiveEntries = applyOvertimeReallocations(baseEntries, activeReallocations);
+  const usageByPersonKey = {};
+  const daySlotsByPersonKey = {};
+
+  for (const entry of effectiveEntries) {
+    if (!entry.personKey || !(Number(entry.hours) > 0)) continue;
+    if (!usageByPersonKey[entry.personKey]) {
+      usageByPersonKey[entry.personKey] = {
+        personKey: entry.personKey,
+        staffName: entry.staffName,
+        certificate: entry.certificate || '',
+        hours: 0,
+        entries: []
+      };
+    }
+    usageByPersonKey[entry.personKey].hours = roundHours(usageByPersonKey[entry.personKey].hours + Number(entry.hours));
+    usageByPersonKey[entry.personKey].entries.push({
+      reportDate: entry.reportDate,
+      departmentCode: entry.departmentCode,
+      departmentName: entry.departmentName,
+      startTime: entry.startTime,
+      endTime: entry.endTime,
+      hours: entry.hours
+    });
+
+    if (entry.reportDate === reportDate && entry.startTime && entry.endTime) {
+      if (!daySlotsByPersonKey[entry.personKey]) daySlotsByPersonKey[entry.personKey] = [];
+      daySlotsByPersonKey[entry.personKey].push({
+        startTime: entry.startTime,
+        endTime: entry.endTime,
+        departmentName: entry.departmentName
+      });
+    }
+  }
+
+  return { ...bounds, staffDirectory: staffRows, usageByPersonKey, daySlotsByPersonKey, monthLock };
+}
 
 const safeVal = (v) => (v === undefined || v === null || v === '' ? null : v);
 const safeJson = (v) => (v ? JSON.stringify(v) : null);
@@ -76,8 +228,11 @@ async function readReportSnapshot(connection, report, auditId) {
 }
 
 const createOrUpdateReport = async (req, res, next) => {
-  if (req.user.role !== 'admin' && req.body.departmentCode !== req.user.departmentCode) {
-    return res.status(403).json({ success: false, error: 'Không thể lưu báo cáo của khoa khác.' });
+  const canEditDept = req.user.role === 'admin'
+    || (req.user.permissions ? hasPagePermission(req.user, 'department_report', 'edit', req.body.departmentCode)
+      : req.body.departmentCode === req.user.departmentCode);
+  if (!canEditDept) {
+    return res.status(403).json({ success: false, error: 'Không có quyền lưu báo cáo của khoa này.' });
   }
   const connection = await pool.getConnection();
   try {
@@ -104,7 +259,7 @@ const createOrUpdateReport = async (req, res, next) => {
 
     // Check if report exists
     const [existing] = await connection.execute(
-      'SELECT id, is_locked, status, updated_at FROM reports WHERE department_code = ? AND report_date = ? FOR UPDATE',
+      'SELECT id, is_locked, status, updated_at, overtime_staff FROM reports WHERE department_code = ? AND report_date = ? FOR UPDATE',
       [departmentCode, reportDate]
     );
 
@@ -137,9 +292,75 @@ const createOrUpdateReport = async (req, res, next) => {
     const hasPriorSubmission = saved?.status === 'submitted' || history.hasInitial || history.revisionCount > 0;
     const submissionKind = reportStatus === 'submitted' ? (hasPriorSubmission ? 'revision' : 'initial') : null;
 
+    const previousOvertimeList = parseJsonArraySafe(saved?.overtime_staff);
+    const hasIncomingOvertime = Array.isArray(overtimeStaff) && overtimeStaff.length > 0;
+    const hasPreviousOvertime = previousOvertimeList.length > 0;
+    let sanitizedOvertime = null;
+    let overtimeWarnings = [];
+
+    if (hasIncomingOvertime || hasPreviousOvertime) {
+      const overtimeCtx = await loadMonthlyOvertimeContext(connection, reportDate, departmentCode, reportDate);
+      const defaultDeptName = overtimeCtx?.staffDirectory?.find(s => s.department === departmentCode)?.department_name
+        || req.user?.departmentName
+        || departmentCode;
+      const normalizeForCompare = (list) => (list || [])
+        .map(entry => normalizeOvertimeEntry(entry, {
+          reportDate,
+          defaultDepartmentCode: departmentCode,
+          defaultDepartmentName: defaultDeptName,
+          staffDirectory: overtimeCtx?.staffDirectory || []
+        }))
+        .filter(Boolean);
+
+      const normalizedList = hasIncomingOvertime ? normalizeForCompare(overtimeStaff) : [];
+      const normalizedPrev = hasPreviousOvertime ? normalizeForCompare(previousOvertimeList) : [];
+
+      if (overtimeCtx?.monthLock?.isLocked) {
+        const canonical = list => JSON.stringify(list.map(i => [
+          i.staffName, i.departmentCode, i.startTime, i.endTime, i.hours, i.time, i.workContent
+        ]));
+        if (canonical(normalizedPrev) !== canonical(normalizedList)) {
+          await connection.rollback();
+          return res.status(403).json({
+            success: false,
+            error: `Bảng thêm giờ tháng ${overtimeCtx.monthLabel} đã được Admin khóa sổ, không thể thêm hoặc thay đổi danh sách trực thêm giờ.`
+          });
+        }
+      }
+
+      if (overtimeCtx && normalizedList.length > 0) {
+        const check = validateMonthlyOvertimeQuota(
+          normalizedList,
+          overtimeCtx.usageByPersonKey,
+          overtimeCtx.staffDirectory,
+          {
+            limit: MAX_MONTHLY_OVERTIME_HOURS,
+            monthLabel: overtimeCtx.monthLabel,
+            daySlotsByPersonKey: overtimeCtx.daySlotsByPersonKey
+          }
+        );
+        // Mode B: block malformed/incomplete/overlapping entries, allow >20h morning submit with warning (blocked later at C08-HD export).
+        if (check.fieldErrors.length > 0) {
+          await connection.rollback();
+          return res.status(400).json({
+            success: false,
+            error: check.fieldErrors.join(' '),
+            overtimeFieldErrors: check.fieldErrors,
+            overtimeViolations: check.violations
+          });
+        }
+        overtimeWarnings = check.violations;
+        sanitizedOvertime = normalizedList.map(({ isLegacyText, ...stored }) => stored);
+      }
+    }
+
     let reportId;
     if (existing.length > 0) {
       reportId = existing[0].id;
+      const previousOvertimeJson = typeof existing[0].overtime_staff === 'string'
+        ? existing[0].overtime_staff
+        : safeJson(existing[0].overtime_staff);
+      const nextOvertimeJson = safeJson(sanitizedOvertime);
       await connection.execute(
         `UPDATE reports 
          SET doctor_name = ?, nurse_name = ?, overtime_staff = ?, room = ?, shift_time = ?, report_data = ?, status = ?
@@ -147,7 +368,7 @@ const createOrUpdateReport = async (req, res, next) => {
         [
           safeVal(doctorName),
           safeVal(nurseName),
-          safeJson(overtimeStaff),
+          nextOvertimeJson,
           safeVal(room),
           safeVal(shiftTime),
           JSON.stringify(reportData || {}),
@@ -155,6 +376,19 @@ const createOrUpdateReport = async (req, res, next) => {
           reportId
         ]
       );
+      // If overtime entries changed on an unlocked report, revert stale reallocations attached to old indices.
+      if (previousOvertimeJson !== nextOvertimeJson) {
+        try {
+          await connection.execute(
+            `UPDATE overtime_reallocations
+             SET status = 'reverted', reverted_at = NOW(), reverted_by = 'system:report_edited'
+             WHERE report_id = ? AND status = 'active'`,
+            [reportId]
+          );
+        } catch (err) {
+          if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+        }
+      }
       
       // Delete old sub-records before re-inserting
       await connection.execute('DELETE FROM transfer_cases WHERE report_id = ?', [reportId]);
@@ -170,7 +404,7 @@ const createOrUpdateReport = async (req, res, next) => {
           safeVal(reportDate),
           safeVal(doctorName),
           safeVal(nurseName),
-          safeJson(overtimeStaff),
+          safeJson(sanitizedOvertime),
           safeVal(room),
           safeVal(shiftTime),
           JSON.stringify(reportData || {}),
@@ -310,7 +544,11 @@ const createOrUpdateReport = async (req, res, next) => {
         safeVal(String(nurseName ?? '').slice(0, 150)), safeVal(clientIp),
         `${description} bởi BS. ${doctorName || 'N/A'}, ĐD. ${nurseName || 'N/A'}`, submissionKind, storedSnapshot]
     );
-    const data = { id: reportId };
+    const data = {
+      id: reportId,
+      overtimeWarnings,
+      hasOverQuota: overtimeWarnings.length > 0
+    };
     const auditId = String(audit.insertId);
     if (expectedVersion !== undefined) {
       snapshot.version.auditId = auditId;
@@ -342,8 +580,13 @@ const getReport = async (req, res, next) => {
   try {
     const { departmentCode, date } = req.params;
     
-    // Auth check: normal user can only get their own dept, admin can get any
-    if (req.user.role !== 'admin' && req.user.departmentCode !== departmentCode) {
+    // Auth check: own/permitted department report access OR hospital-wide admin_reports viewer
+    const canViewDept = req.user.role === 'admin'
+      || (req.user.permissions
+        ? (hasPagePermission(req.user, 'department_report', 'view', departmentCode)
+          || hasPagePermission(req.user, 'admin_reports', 'view'))
+        : req.user.departmentCode === departmentCode);
+    if (!canViewDept) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
@@ -373,7 +616,7 @@ const getReportsByDate = async (req, res, next) => {
   try {
     const { date } = req.params;
     
-    if (req.user.role !== 'admin') {
+    if (req.user.role !== 'admin' && !hasPagePermission(req.user, 'admin_reports', 'view')) {
        return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
@@ -393,7 +636,10 @@ const deleteReport = async (req, res, next) => {
   try {
     const { departmentCode, date } = req.params;
 
-    if (req.user.role !== 'admin' && req.user.departmentCode !== departmentCode) {
+    const canDeleteDept = req.user.role === 'admin'
+      || (req.user.permissions ? hasPagePermission(req.user, 'department_report', 'delete', departmentCode)
+        : req.user.departmentCode === departmentCode);
+    if (!canDeleteDept) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
@@ -444,4 +690,32 @@ const deleteReport = async (req, res, next) => {
   }
 };
 
-module.exports = { createOrUpdateReport, getReport, getReportsByDate, deleteReport };
+const getOvertimeUsage = async (req, res, next) => {
+  try {
+    if (pool.ensureSchema) {
+      await pool.ensureSchema(pool);
+    }
+    const date = String(req.query.date || '').trim();
+    const excludeDepartment = String(req.query.excludeDepartment || '').trim();
+    const excludeDate = String(req.query.excludeDate || '').trim();
+    const ctx = await loadMonthlyOvertimeContext(pool, date, excludeDepartment, excludeDate);
+    if (!ctx) {
+      return res.status(400).json({ success: false, error: 'Ngày tra cứu không hợp lệ (YYYY-MM-DD).' });
+    }
+    res.set('Cache-Control', 'no-store').json({
+      success: true,
+      data: {
+        month: ctx.month,
+        monthLabel: ctx.monthLabel,
+        limit: MAX_MONTHLY_OVERTIME_HOURS,
+        monthLock: ctx.monthLock,
+        usageByPersonKey: ctx.usageByPersonKey,
+        daySlotsByPersonKey: ctx.daySlotsByPersonKey
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { createOrUpdateReport, getReport, getReportsByDate, deleteReport, getOvertimeUsage };

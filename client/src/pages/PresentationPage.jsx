@@ -1010,6 +1010,7 @@ const PresentationPage = () => {
       {showIntro && (
         <CinematicNetflixIntro
           date={date}
+          reportsCount={reports.length}
           onComplete={() => setShowIntro(false)}
         />
       )}
@@ -1173,6 +1174,7 @@ const PresentationPage = () => {
                   reportsCount={slide.reportsCount || reports.length}
                   summary={slide.summary || {}}
                   isFullscreen={true}
+                  isIntroActive={showIntro}
                 />
               )}
 

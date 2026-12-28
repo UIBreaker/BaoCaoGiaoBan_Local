@@ -22,8 +22,8 @@ const SanForm = ({ formData, setFormData, transferCases, setTransferCases }) => 
         </div>
       </div>
 
-      {chuyenVienCount > 0 && (
-        <TransferCaseForm transferCases={transferCases} setTransferCases={setTransferCases} count={chuyenVienCount} />
+      {(chuyenVienCount > 0 || transferCases.length > 0) && (
+        <TransferCaseForm transferCases={transferCases} setTransferCases={setTransferCases} />
       )}
 
       <div className="form-section">

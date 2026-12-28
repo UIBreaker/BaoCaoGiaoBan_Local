@@ -1,398 +1,668 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { FaRobot, FaTimes, FaPaperPlane, FaCheck, FaKey } from 'react-icons/fa';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  FaRobot,
+  FaTimes,
+  FaPaperPlane,
+  FaCheck,
+  FaKey,
+  FaSlidersH,
+  FaMagic,
+  FaFeatherAlt,
+  FaBolt,
+  FaArrowLeft,
+  FaLock,
+  FaClipboardList,
+  FaAmbulance,
+  FaTv,
+  FaInfoCircle
+} from 'react-icons/fa';
+import { VISUAL_EFFECTS_MODES, useVisualEffectsMode } from '../../utils/visualEffects';
+import {
+  INITIAL_MESSAGES,
+  QUICK_QUESTIONS,
+  buildLoginHint,
+  getQuickQuestionReply,
+  resolveUserMessage,
+  getStreamConfig,
+  parseFormattedSegments
+} from '../../utils/aiAssistantLogic';
+import './aiAssistant.css';
 
-const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
-const loginHint = dept => dept.code
-  ? `${dept.name}\nTên đăng nhập: ${dept.code}\n\nNếu chưa lưu mật khẩu trên thiết bị này, hãy dùng mật khẩu hiện tại của khoa. Nếu không nhớ, gửi yêu cầu cho KHNV.`
-  : `${dept.name} hiện chưa có tài khoản đang hoạt động. Vui lòng liên hệ KHNV.`;
+const MODE_ICONS = {
+  full: FaMagic,
+  reduced: FaFeatherAlt,
+  off: FaBolt
+};
 
-const INITIAL_MESSAGES = [
-  {
-    sender: 'ai',
-    text: '👋 Xin chào quý Bác sĩ và Cán bộ y tế! Tôi là Trợ Lý AI của Hệ Thống Báo Cáo Giao Ban – TTYT Khu Vực Bình Long.',
-    time: 'Vừa xong'
-  },
-  {
-    sender: 'ai',
-    text: 'Bấm “Tìm tên đăng nhập của khoa” để chọn khoa và điền thông tin đăng nhập.',
-    time: 'Vừa xong'
-  }
-];
+const MODE_COLORS = {
+  full: { bg: '#EFF6FF', border: '#60A5FA', text: '#1D4ED8', badge: '#0284C7' },
+  reduced: { bg: '#ECFDF5', border: '#34D399', text: '#047857', badge: '#059669' },
+  off: { bg: '#FEF3C7', border: '#F59E0B', text: '#B45309', badge: '#D97706' }
+};
 
-const QUICK_QUESTIONS = [
-  { id: 'dept_account', label: '🔑 Tìm tên đăng nhập của khoa' },
-  { id: 'transfer_guide', label: '🚑 Hướng dẫn nhập ca Bệnh Chuyển Viện' },
-  { id: 'presentation_guide', label: '📺 Hướng dẫn Trình Chiếu Giao Ban' },
-  { id: 'lorem_guide', label: '📝 Hướng dẫn phím tắt "lorem + Enter"' },
-  { id: 'author', label: '👨‍💻 Ai là tác giả phát triển phần mềm?' },
-  { id: 'test_ui_guide', label: '🧪 Chạy Test Playwright UI Mode' }
-];
+const QUICK_ICONS = {
+  dept_account: FaKey,
+  forgot_password: FaLock,
+  report_guide: FaClipboardList,
+  transfer_guide: FaAmbulance,
+  presentation_guide: FaTv,
+  effects_settings: FaSlidersH,
+  author: FaInfoCircle
+};
+
+const formatNow = () =>
+  new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+// Lightweight inline formatting (**bold** and `code`) without a markdown dependency.
+const renderFormattedText = (text, isStreaming = false) =>
+  parseFormattedSegments(text, isStreaming).map((seg, idx) => {
+    if (seg.type === 'bold') return <strong key={idx}>{seg.value}</strong>;
+    if (seg.type === 'code') {
+      return (
+        <code key={idx} className="ai-inline-code">
+          {seg.value}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
+  });
 
 const AIAssistant = ({ onAutoFillLogin, onForgotPassword }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [viewMode, setViewMode] = useState('chat'); // 'chat' | 'settings'
+  const [effectsMode, setEffectsMode] = useVisualEffectsMode();
   const [departments, setDepartments] = useState([]);
   const [directoryError, setDirectoryError] = useState(false);
+  const [messages, setMessages] = useState(INITIAL_MESSAGES);
+  const [isThinking, setIsThinking] = useState(false);
+  const [inputVal, setInputVal] = useState('');
+  const [showNotificationBadge, setShowNotificationBadge] = useState(true);
+
+  const chatBody = useRef(null);
+  const messageSeqRef = useRef(1);
+  const timersRef = useRef({ thinkTimeout: null, streamInterval: null });
+
+  const nextId = (prefix) => {
+    messageSeqRef.current += 1;
+    return `${prefix}-${messageSeqRef.current}`;
+  };
+
+  const clearStreamTimers = useCallback(() => {
+    if (timersRef.current.thinkTimeout) {
+      clearTimeout(timersRef.current.thinkTimeout);
+      timersRef.current.thinkTimeout = null;
+    }
+    if (timersRef.current.streamInterval) {
+      clearInterval(timersRef.current.streamInterval);
+      timersRef.current.streamInterval = null;
+    }
+  }, []);
+
+  // Finalize any in-flight AI reply before starting a new turn or closing.
+  const finalizeStreamingMessages = useCallback(() => {
+    clearStreamTimers();
+    setIsThinking(false);
+    setMessages((prev) => {
+      if (!prev.some((m) => m.isStreaming)) return prev;
+      return prev.map((m) =>
+        m.isStreaming
+          ? { ...m, displayedText: m.text, isStreaming: false }
+          : m
+      );
+    });
+  }, [clearStreamTimers]);
+
+  useEffect(() => () => clearStreamTimers(), [clearStreamTimers]);
 
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
     setDirectoryError(false);
     fetch('/api/auth/department-logins', { signal: controller.signal, cache: 'no-store' })
-      .then(response => {
+      .then((response) => {
         if (!response.ok) throw new Error('Could not load the directory');
         return response.json();
       })
-      .then(result => {
+      .then((result) => {
         if (!Array.isArray(result.data)) throw new Error('Invalid directory');
         if (!controller.signal.aborted) setDepartments(result.data);
       })
-      .catch(error => { if (error.name !== 'AbortError') setDirectoryError(true); });
+      .catch((error) => {
+        if (error.name !== 'AbortError') setDirectoryError(true);
+      });
     return () => controller.abort();
   }, [isOpen]);
 
-  const [messages, setMessages] = useState(INITIAL_MESSAGES);
-  const [inputVal, setInputVal] = useState('');
-  const [showNotificationBadge, setShowNotificationBadge] = useState(true);
-  const chatBody = useRef(null);
+  const scrollToBottom = useCallback(
+    (instant = false) => {
+      const el = chatBody.current;
+      if (!el) return;
+      if (instant || effectsMode === 'off') {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      }
+    },
+    [effectsMode]
+  );
 
   useEffect(() => {
-    if (isOpen) {
-      chatBody.current?.scrollTo({ top: chatBody.current.scrollHeight, behavior: 'smooth' });
+    if (isOpen && viewMode === 'chat') {
+      const streamingNow = messages.some((m) => m.isStreaming);
+      scrollToBottom(streamingNow);
       setShowNotificationBadge(false);
     }
-  }, [messages, departments, isOpen]);
+  }, [messages, isThinking, departments, isOpen, viewMode, scrollToBottom]);
+
+  const currentModeInfo =
+    VISUAL_EFFECTS_MODES.find((m) => m.id === effectsMode) || VISUAL_EFFECTS_MODES[0];
+
+  const streamAiReply = useCallback(
+    (userText, aiPayload, activeEffectsMode = effectsMode) => {
+      finalizeStreamingMessages();
+
+      const time = formatNow();
+      const userMsg = userText
+        ? { id: nextId('user'), sender: 'user', text: userText, time }
+        : null;
+
+      const fullText = aiPayload.text || '';
+      const config = getStreamConfig(fullText, activeEffectsMode);
+
+      if (config.instant) {
+        const aiMsg = {
+          id: nextId('ai'),
+          sender: 'ai',
+          ...aiPayload,
+          text: fullText,
+          displayedText: fullText,
+          isStreaming: false,
+          time
+        };
+        setMessages((prev) => (userMsg ? [...prev, userMsg, aiMsg] : [...prev, aiMsg]));
+        return;
+      }
+
+      if (userMsg) {
+        setMessages((prev) => [...prev, userMsg]);
+      }
+      setIsThinking(true);
+
+      const glyphs = Array.from(fullText);
+      const aiMsgId = nextId('ai');
+
+      timersRef.current.thinkTimeout = setTimeout(() => {
+        timersRef.current.thinkTimeout = null;
+        setIsThinking(false);
+
+        const initialCount = Math.min(glyphs.length, config.stepSize);
+        const startText = glyphs.slice(0, initialCount).join('');
+        const alreadyDone = initialCount >= glyphs.length;
+
+        const aiMsg = {
+          id: aiMsgId,
+          sender: 'ai',
+          ...aiPayload,
+          text: fullText,
+          displayedText: startText,
+          isStreaming: !alreadyDone,
+          time: formatNow()
+        };
+        setMessages((prev) => [...prev, aiMsg]);
+
+        if (alreadyDone) return;
+
+        let cursor = initialCount;
+        timersRef.current.streamInterval = setInterval(() => {
+          cursor = Math.min(glyphs.length, cursor + config.stepSize);
+          const nextSlice = glyphs.slice(0, cursor).join('');
+          const done = cursor >= glyphs.length;
+
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === aiMsgId
+                ? { ...m, displayedText: nextSlice, isStreaming: !done }
+                : m
+            )
+          );
+
+          if (done) {
+            clearInterval(timersRef.current.streamInterval);
+            timersRef.current.streamInterval = null;
+          }
+        }, config.intervalMs);
+      }, config.thinkingMs);
+    },
+    [effectsMode, finalizeStreamingMessages]
+  );
+
+  const handleClose = () => {
+    finalizeStreamingMessages();
+    setIsOpen(false);
+  };
+
+  const handleSelectEffectsMode = (nextMode, announceInChat = false) => {
+    const applied = setEffectsMode(nextMode);
+    if (announceInChat) {
+      const info = VISUAL_EFFECTS_MODES.find((m) => m.id === applied) || VISUAL_EFFECTS_MODES[0];
+      streamAiReply(
+        null,
+        {
+          text: `Đã chuyển sang chế độ **${info.label}** (${info.shortLabel}).\n${info.description}`,
+          showEffectsPicker: true
+        },
+        applied
+      );
+    }
+  };
 
   const handleSelectDept = (dept) => {
-    const userMsg = { sender: 'user', text: `Tôi thuộc ${dept.name}`, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-    const aiMsg = {
-      sender: 'ai',
-      text: loginHint(dept),
-      deptData: dept,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setMessages(prev => [...prev, userMsg, aiMsg]);
+    streamAiReply(`Tôi thuộc ${dept.name}`, {
+      text: buildLoginHint(dept),
+      deptData: dept
+    });
   };
 
   const handleQuickQuestion = (qId) => {
-    let userText = '';
-    let aiResponse = '';
-    let showDepts = false;
-
-    if (qId === 'author') {
-      userText = 'Ai là người phát triển phần mềm này?';
-      aiResponse = '👨‍💻 THÔNG TIN TÁC GIẢ & NHÀ PHÁT TRIỂN PHẦN MỀM:\n\n✨ Họ và tên: NGUYỄN VŨ NHẬT NAM\n🎓 Chức danh: Kỹ sư / Lập trình viên Frontend & Fullstack\n📅 Năm sinh: 2004\n🏥 Đơn vị công tác: Phòng Kế hoạch - Nghiệp vụ (KHNV) – Trung Tâm Y Tế Khu Vực Bình Long\n💻 Đơn vị phát triển phần mềm: Hệ Thống Báo Cáo Giao Ban Trực Tuyến – Trung Tâm Y Tế Khu Vực Bình Long\n\n🚀 Sứ mệnh & Đóng góp chuyển đổi số y tế:\n• Trực tiếp thiết kế kiến trúc và lập trình toàn bộ Hệ Thống Báo Cáo Giao Ban Trực Tuyến (React 18, Node.js Express, MySQL Local).\n• Tự động hóa quy trình nộp và tổng hợp số liệu cho toàn bộ 11 khoa lâm sàng và cận lâm sàng.\n• Xây dựng Động cơ Trình Chiếu Giao Ban Slide 4K chuyên dụng phục vụ các phiên họp giao ban định kỳ của Ban Giám Đốc.\n• Tích hợp Trợ Lý AI thông minh và Hệ thống kiểm thử tự động Playwright E2E đảm bảo phần mềm vận hành ổn định 24/7.';
-    } else if (qId === 'dept_account') {
-      userText = 'Tìm tên đăng nhập cho khoa của tôi';
-      aiResponse = 'Chọn một trong 12 khoa để xem tên đăng nhập.';
-      showDepts = true;
-    } else if (qId === 'lorem_guide') {
-      userText = 'Cách dùng phím tắt lorem tự sinh chữ?';
-      aiResponse = '📝 TÍNH NĂNG TỰ ĐỘNG SINH DỮ LIỆU TẠM (LOREM):\n\n1. Bạn đặt con trỏ chuột vào bất kỳ ô nhập văn bản nào (như Lý do vào viện, Cận lâm sàng, Chẩn đoán, Xử trí ban đầu, Diễn biến...).\n2. Gõ từ khóa: lorem\n3. Nhấn phím ENTER ↵\n\n✨ Hệ thống sẽ ngay lập tức tự động sinh ra một đoạn văn bản mẫu chuẩn (dummy text) để lấp vào chỗ trống một cách nhanh chóng!';
-    } else if (qId === 'transfer_guide') {
-      userText = 'Cách nhập báo cáo ca Bệnh Chuyển Viện?';
-      aiResponse = '🚑 HƯỚNG DẪN NHẬP CA BỆNH CHUYỂN VIỆN:\n\n1. Trong form báo cáo của khoa, cuộn đến phần "BỆNH CHUYỂN VIỆN".\n2. Nhấn nút "+ Thêm Ca Chuyển Viện".\n3. Điền các trường: Họ tên & tuổi bệnh nhân, Giờ vào viện, Lý do, Cận lâm sàng, Chẩn đoán, Xử trí và Diễn biến lúc chuyển.\n4. Bạn có thể thêm 2 ca, 3 ca hoặc nhiều ca tùy theo ca trực mà không sợ bị mất thông tin!';
-    } else if (qId === 'presentation_guide') {
-      userText = 'Cách xem Trình Chiếu Giao Ban?';
-      aiResponse = '📺 HƯỚNG DẪN TRÌNH CHIẾU GIAO BAN:\n\n1. Đăng nhập bằng tài khoản Quản trị viên (admin).\n2. Chọn ngày báo cáo và nhấn nút "Trình chiếu giao ban" (hệ thống sẽ mở ngay trong cùng tab).\n3. Dùng phím mũi tên Trái/Phải hoặc phím Cách (Space) để chuyển slide.\n4. Nhấn phím F để bật chế độ Toàn màn hình hoặc bấm nút "Chữ to (+)" ở thanh dưới để phóng to chữ cho phòng họp dễ quan sát!';
-    } else if (qId === 'test_ui_guide') {
-      userText = 'Cách chạy test quan sát click chuột (UI Mode)?';
-      aiResponse = '🧪 HƯỚNG DẪN CHẠY TEST TỰ ĐỘNG VỚI PLAYWRIGHT UI MODE:\n\n1. Mở Terminal / PowerShell tại thư mục dự án.\n2. Chạy một trong các lệnh sau:\n\n   👉 Xem giao diện tương tác UI Mode (quan sát từng bước click chuột, xem timeline & chụp ảnh DOM):\n   npx playwright test --ui\n   (hoặc: npm run test:ui)\n\n   👉 Mở trình duyệt Chrome thật để nhìn chuột tự bấm trực tiếp:\n   npm run test:headed\n\n   👉 Chạy toàn bộ 48 bài test nhanh:\n   npm test\n\n✨ Playwright sẽ tự động mở cửa sổ trình duyệt, đăng nhập, nạp biểu mẫu và thực hiện mọi thao tác bấm chuột tự động 100%!';
-    }
-
-    const newMsgs = [
-      { sender: 'user', text: userText, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
-      { sender: 'ai', text: aiResponse, showDeptPicker: showDepts, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }
-    ];
-    setMessages(prev => [...prev, ...newMsgs]);
+    const reply = getQuickQuestionReply(qId, currentModeInfo);
+    streamAiReply(reply.userText, {
+      text: reply.text,
+      showDeptPicker: Boolean(reply.showDeptPicker),
+      showEffectsPicker: Boolean(reply.showEffectsPicker),
+      showForgotAction: Boolean(reply.showForgotAction)
+    });
   };
 
   const handleSendMessage = (e) => {
     e?.preventDefault();
     if (!inputVal.trim()) return;
 
-    const query = inputVal.trim().toLowerCase();
-    const userMsg = { sender: 'user', text: inputVal.trim(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
+    const rawText = inputVal.trim();
     setInputVal('');
 
-    let aiReply = '';
-    let showDepts = false;
-    let matchedDept = null;
-
-    // Check if query mentions Playwright / Testing / UI mode
-    if (query.includes('playwright') || query.includes('test') || query.includes('--ui') || query.includes('kiểm thử') || query.includes('click chuột')) {
-      aiReply = '🧪 HƯỚNG DẪN CHẠY TEST GIAO DIỆN (UI MODE):\n\nĐể quan sát Playwright tự động click chuột và chạy từng bước kiểm thử trên giao diện trực quan:\n\n1. Mở cửa sổ Terminal / PowerShell trên máy tính.\n2. Gõ lệnh:\n   npx playwright test --ui\n   (hoặc: npm run test:ui)\n\n3. Để mở trực tiếp trình duyệt Chrome tự động thao tác:\n   npm run test:headed\n\n🎉 Cửa sổ Playwright Test Runner sẽ xuất hiện với đầy đủ dòng thời gian (timeline), ảnh chụp màn hình từng bước và nhật ký chi tiết!';
-    }
-    // Check if query mentions author
-    else if (query.includes('tác giả') || query.includes('ai tạo') || query.includes('ai làm') || query.includes('phát triển') || query.includes('nhật nam') || query.includes('nguyễn vũ')) {
-      aiReply = '👨‍💻 THÔNG TIN TÁC GIẢ & NHÀ PHÁT TRIỂN PHẦN MỀM:\n\n✨ Họ và tên: NGUYỄN VŨ NHẬT NAM\n🎓 Chức danh: Kỹ sư / Lập trình viên Frontend & Fullstack\n📅 Năm sinh: 2004\n🏥 Đơn vị công tác: Phòng Kế hoạch - Nghiệp vụ (KHNV) – Trung Tâm Y Tế Khu Vực Bình Long\n💻 Đơn vị phát triển phần mềm: Hệ Thống Báo Cáo Giao Ban Trực Tuyến – Trung Tâm Y Tế Khu Vực Bình Long\n\n🚀 Sứ mệnh & Đóng góp chuyển đổi số y tế:\n• Trực tiếp thiết kế kiến trúc và lập trình toàn bộ Hệ Thống Báo Cáo Giao Ban Trực Tuyến.\n• Tự động hóa quy trình nộp và tổng hợp số liệu cho toàn bộ 11 khoa lâm sàng và cận lâm sàng.\n• Xây dựng Động cơ Trình Chiếu Giao Ban Slide 4K chuyên dụng phục vụ các phiên họp giao ban định kỳ của Ban Giám Đốc.\n• Tích hợp Trợ Lý AI thông minh và Hệ thống kiểm thử tự động Playwright E2E đảm bảo phần mềm vận hành ổn định 24/7.';
-    }
-    // Check if query matches a department
-    else {
-      const words = fold(query).split(/[^a-z0-9_.]+/).filter(Boolean);
-      const phrase = ' ' + words.join(' ') + ' ';
-      matchedDept = departments.find(dept => (dept.code && words.includes(fold(dept.code))) || words.includes(fold(dept.key)))
-        || [...departments].sort((a, b) => b.name.length - a.name.length).find(dept => {
-          const name = fold(dept.name).replace(/^khoa\s+/, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-          return name && phrase.includes(' ' + name + ' ');
-        });
-
-      if (matchedDept) {
-        aiReply = loginHint(matchedDept);
-      } else if (query.includes('admin') || query.includes('quản trị')) {
-        aiReply = '🛡️ Tài khoản Quản trị viên (Admin) chỉ dành riêng cho Ban Giám Đốc và Phòng KHNV để điều hành giao ban. Hệ thống không cấp tự động tài khoản này.';
-      } else if (query.includes('tài khoản') || query.includes('mật khẩu') || query.includes('khoa') || query.includes('đăng nhập')) {
-        aiReply = '🔑 Bạn vui lòng chọn khoa phòng của bạn trong danh sách bên dưới để tôi cung cấp tài khoản chính xác nhé:';
-        showDepts = true;
-      } else if (query.includes('lorem')) {
-        aiReply = '📝 Gõ "lorem" rồi nhấn Enter trong bất kỳ ô văn bản nào, hệ thống sẽ tự động tạo một đoạn văn bản mẫu chuẩn để lấp chỗ trống ngay lập tức!';
-      } else {
-        aiReply = `Dạ tôi đã ghi nhận câu hỏi của bạn. Hệ Thống Báo Cáo Giao Ban được phát triển bởi Nguyễn Vũ Nhật Nam (2004). Bạn có thể chọn các câu hỏi có sẵn bên dưới hoặc chọn khoa phòng để nhận tài khoản đăng nhập nhé!`;
-        showDepts = true;
-      }
+    const reply = resolveUserMessage(rawText, { departments, currentModeInfo });
+    let appliedMode = effectsMode;
+    if (reply.nextEffectsMode) {
+      appliedMode = setEffectsMode(reply.nextEffectsMode);
     }
 
-    const aiMsg = {
-      sender: 'ai',
-      text: aiReply,
-      showDeptPicker: showDepts,
-      deptData: matchedDept,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-
-    setMessages(prev => [...prev, userMsg, aiMsg]);
+    streamAiReply(
+      rawText,
+      {
+        text: reply.text,
+        showDeptPicker: Boolean(reply.showDeptPicker),
+        showEffectsPicker: Boolean(reply.showEffectsPicker),
+        showForgotAction: Boolean(reply.showForgotAction),
+        deptData: reply.deptData || null
+      },
+      appliedMode
+    );
   };
 
   return (
     <>
-      {/* Floating AI Button (Bottom Right) */}
-      <div className="ai-floating-container" style={{ position: 'fixed', bottom: '1.5rem', right: '1.5rem', zIndex: 9999 }}>
+      {/* Floating AI Trigger (Bottom Right) */}
+      <div className="ai-floating-container">
         {!isOpen && (
           <button
+            type="button"
             onClick={() => setIsOpen(true)}
             className="ai-floating-btn"
-            aria-label="Trợ lý y tế AI"
-            style={{
-              display: 'flex', alignItems: 'center', gap: '0.65rem',
-              backgroundColor: '#0F2C59', color: '#FFFFFF',
-              border: '2px solid #3B82F6', borderRadius: '999px',
-              padding: '0.75rem 1.35rem', cursor: 'pointer',
-              boxShadow: '0 8px 25px rgba(15, 44, 89, 0.45)',
-              transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-              position: 'relative'
-            }}
-            onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-3px)'; e.currentTarget.style.boxShadow = '0 12px 30px rgba(15, 44, 89, 0.6)'; }}
-            onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 8px 25px rgba(15, 44, 89, 0.45)'; }}
+            aria-label="Mở Trợ lý Y tế AI và cài đặt hiệu ứng"
           >
-            <div style={{
-              width: '28px', height: '28px', borderRadius: '50%',
-              backgroundColor: '#2563EB', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-            }}>
-              <FaRobot style={{ fontSize: '1rem', color: '#FFF' }} />
+            <div className="ai-floating-avatar" aria-hidden="true">
+              <FaRobot />
+              <span className="ai-floating-online-dot" />
             </div>
-            <div className="ai-btn-text" style={{ textAlign: 'left' }}>
-              <div style={{ fontSize: '0.85rem', fontWeight: '800', letterSpacing: '0.3px' }}>Trợ Lý Y Tế AI</div>
-              <div className="ai-btn-sub" style={{ fontSize: '0.7rem', color: '#93C5FD' }}>Hỏi đáp & Lấy tài khoản khoa</div>
+            <div className="ai-btn-text">
+              <div className="ai-btn-title">Trợ lý Y tế AI</div>
+              <div className="ai-btn-sub">Tra cứu tài khoản • Hướng dẫn</div>
             </div>
-            {showNotificationBadge && (
-              <span style={{
-                position: 'absolute', top: '-4px', right: '-4px',
-                width: '12px', height: '12px', borderRadius: '50%',
-                backgroundColor: '#EF4444', border: '2px solid #FFF',
-                animation: 'pulse 1.5s infinite'
-              }} />
-            )}
+            {showNotificationBadge && <span className="ai-unread-dot" aria-hidden="true" />}
           </button>
         )}
       </div>
 
-      {/* Chatbox Window */}
+      {/* Chatbox & Visual Effects Settings Window */}
       {isOpen && (
-        <div className="ai-chatbox-window" style={{
-          position: 'fixed', bottom: '1.5rem', right: '1.5rem',
-          width: 'calc(100vw - 3rem)', maxWidth: '420px', height: '580px',
-          maxHeight: 'calc(100vh - 3rem)',
-          backgroundColor: '#FFFFFF', borderRadius: '20px',
-          boxShadow: '0 20px 50px rgba(15, 44, 89, 0.35)',
-          border: '1px solid #E2E8F0',
-          display: 'flex', flexDirection: 'column',
-          zIndex: 10000, overflow: 'hidden',
-          animation: 'slideUp 0.3s ease-out'
-        }}>
-          {/* Chat Header */}
-          <div style={{
-            background: 'linear-gradient(135deg, #0F2C59 0%, #1E40AF 100%)',
-            color: '#FFFFFF', padding: '1rem 1.2rem',
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{
-                width: '36px', height: '36px', borderRadius: '50%',
-                backgroundColor: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center'
-              }}>
-                <FaRobot style={{ fontSize: '1.2rem' }} />
+        <div
+          className="ai-chatbox-window"
+          role="dialog"
+          aria-label="Trợ lý Y tế AI"
+        >
+          <div className="ai-spectrum-bar" aria-hidden="true" />
+
+          {/* Header */}
+          <div className="ai-header">
+            <div className="ai-header-brand">
+              <div className="ai-header-avatar" aria-hidden="true">
+                {viewMode === 'settings' ? <FaSlidersH /> : <FaRobot />}
+                {viewMode === 'chat' && <span className="ai-header-avatar-dot" />}
               </div>
-              <div>
-                <div style={{ fontSize: '0.95rem', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  Trợ Lý Y Tế AI <span style={{ fontSize: '0.65rem', backgroundColor: '#10B981', color: '#FFF', padding: '1px 6px', borderRadius: '999px' }}>Online</span>
+              <div className="ai-header-meta">
+                <div className="ai-header-title-row">
+                  <span>{viewMode === 'settings' ? 'Cài đặt hiệu ứng' : 'Trợ lý Y tế AI'}</span>
+                  <span className="ai-mode-pill">{currentModeInfo.shortLabel}</span>
                 </div>
-                <div style={{ fontSize: '0.7rem', color: '#93C5FD' }}>TTYT Khu Vực Bình Long • Hỗ trợ trực tuyến</div>
+                <div className="ai-header-sub">
+                  {viewMode === 'settings'
+                    ? 'Tối ưu hiển thị • Chống chớp UltraViewer'
+                    : 'TTYT Khu vực Bình Long • Hỗ trợ trực tuyến'}
+                </div>
               </div>
             </div>
-            <button
-              onClick={() => setIsOpen(false)}
-              aria-label="Đóng trợ lý"
-              style={{ background: 'transparent', border: 'none', color: '#FFFFFF', cursor: 'pointer', fontSize: '1.1rem', opacity: 0.8 }}
-            >
-              <FaTimes />
-            </button>
+
+            <div className="ai-header-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  finalizeStreamingMessages();
+                  setViewMode((prev) => (prev === 'settings' ? 'chat' : 'settings'));
+                }}
+                title={viewMode === 'settings' ? 'Quay lại trò chuyện' : 'Mở cài đặt hiệu ứng hiển thị'}
+                aria-label="Cài đặt hiệu ứng hiển thị"
+                className={`ai-header-btn ${viewMode === 'settings' ? 'is-active' : ''}`}
+              >
+                {viewMode === 'settings' ? (
+                  <>
+                    <FaArrowLeft /> Chat
+                  </>
+                ) : (
+                  <>
+                    <FaSlidersH /> Hiệu ứng
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClose}
+                aria-label="Đóng trợ lý"
+                className="ai-close-btn"
+              >
+                <FaTimes />
+              </button>
+            </div>
           </div>
 
-          {/* Chat Messages Body */}
-          <div ref={chatBody} style={{
-            flex: 1, overflowY: 'auto', padding: '1rem',
-            backgroundColor: '#F8FAFC', display: 'flex', flexDirection: 'column', gap: '0.85rem'
-          }}>
-            {messages.map((msg, index) => (
-              <div
-                key={index}
-                style={{
-                  display: 'flex', flexDirection: 'column',
-                  alignItems: msg.sender === 'user' ? 'flex-end' : 'flex-start'
-                }}
-              >
-                <div style={{
-                  maxWidth: '85%', padding: '0.75rem 1rem',
-                  borderRadius: msg.sender === 'user' ? '16px 16px 2px 16px' : '16px 16px 16px 2px',
-                  backgroundColor: msg.sender === 'user' ? '#1E40AF' : '#FFFFFF',
-                  color: msg.sender === 'user' ? '#FFFFFF' : '#1E293B',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-                  fontSize: '0.85rem', lineHeight: '1.5', whiteSpace: 'pre-line',
-                  border: msg.sender === 'user' ? 'none' : '1px solid #E2E8F0'
-                }}>
-                  {msg.text}
+          {viewMode === 'settings' ? (
+            /* ================= VISUAL EFFECTS SETTINGS PANEL ================= */
+            <div className="ai-settings-body">
+              <div className="ai-settings-intro">
+                <strong>Chọn mức hiệu ứng phù hợp với thiết bị của bạn</strong>
+                Thay đổi có hiệu lực ngay lập tức trên toàn hệ thống (Đăng nhập, Intro trình chiếu, chuyển tab) và tự động ghi nhớ trên trình duyệt này.
+              </div>
 
-                  {/* Auto-fill button if dept account provided */}
-                  {msg.deptData?.code && index === messages.length - 1 && (
-                    <div style={{ marginTop: '0.75rem', paddingTop: '0.6rem', borderTop: '1px dashed #CBD5E1' }}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onAutoFillLogin(msg.deptData.code);
-                          setIsOpen(false);
-                        }}
-                        style={{
-                          width: '100%', padding: '0.45rem 0.8rem',
-                          backgroundColor: '#10B981', color: '#FFF',
-                          border: 'none', borderRadius: '6px', cursor: 'pointer',
-                          fontWeight: '700', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem'
-                        }}
-                      >
-                        <FaCheck /> Điền thông tin đăng nhập
-                      </button>
-                      <button type="button"
-                        onClick={() => { setIsOpen(false); onForgotPassword(msg.deptData.code); }}
-                        style={{
-                          width: '100%', marginTop: '0.45rem', padding: '0.4rem', border: '1px solid #BFDBFE',
-                          borderRadius: '6px', backgroundColor: '#EFF6FF', color: '#1D4ED8',
-                          fontWeight: '700', fontSize: '0.8rem', cursor: 'pointer'
-                        }}>
-                        <FaKey aria-hidden="true" /> Quên mật khẩu
-                      </button>
+              {VISUAL_EFFECTS_MODES.map((item) => {
+                const Icon = MODE_ICONS[item.id] || FaMagic;
+                const palette = MODE_COLORS[item.id] || MODE_COLORS.full;
+                const isSelected = effectsMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectEffectsMode(item.id, false)}
+                    className="ai-mode-card"
+                    style={{
+                      backgroundColor: isSelected ? palette.bg : '#FFFFFF',
+                      border: isSelected ? `2px solid ${palette.border}` : '1.5px solid #DCE5F0',
+                      boxShadow: isSelected
+                        ? '0 8px 20px rgba(15, 44, 89, 0.08)'
+                        : '0 2px 6px rgba(15, 44, 89, 0.03)'
+                    }}
+                  >
+                    <div
+                      className="ai-mode-icon"
+                      style={{
+                        backgroundColor: isSelected ? palette.badge : '#F1F5F9',
+                        color: isSelected ? '#FFFFFF' : '#475569'
+                      }}
+                    >
+                      <Icon />
                     </div>
-                  )}
-                </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.88rem', color: isSelected ? palette.text : '#0F2C59' }}>
+                          {item.label}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            backgroundColor: isSelected ? palette.badge : '#E2E8F0',
+                            color: isSelected ? '#FFFFFF' : '#475569'
+                          }}
+                        >
+                          {isSelected ? 'Đang bật' : item.shortLabel}
+                        </span>
+                      </div>
+                      <p style={{ margin: '0.28rem 0 0', fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
+                        {item.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
 
-                {/* Department Picker Buttons Grid */}
-                {msg.showDeptPicker && index === messages.length - 1 && (
-                  <div role="group" aria-label="Danh sách 12 khoa" style={{
-                    marginTop: '0.6rem', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.4rem', width: '100%'
-                  }}>
-                    {departments.length === 0 && (
-                      <span>{directoryError ? 'Chưa tải được tên đăng nhập. Vui lòng liên hệ KHNV.' : 'Đang tải danh sách khoa…'}</span>
-                    )}
-                    {departments.map((dept) => (
-                      <button
-                        type="button"
-                        key={dept.key}
-                        onClick={() => handleSelectDept(dept)}
-                        style={{
-                          minHeight: '42px', padding: '0.35rem 0.65rem', backgroundColor: '#FFFFFF',
-                          color: '#0F2C59', border: '1.5px solid #BFDBFE',
-                          borderRadius: '9px', fontSize: '0.75rem', fontWeight: '600',
-                          cursor: 'pointer', transition: 'all 0.15s'
-                        }}
-                        onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#EFF6FF'; e.currentTarget.style.borderColor = '#2563EB'; }}
-                        onMouseOut={(e) => { e.currentTarget.style.backgroundColor = '#FFFFFF'; e.currentTarget.style.borderColor = '#BFDBFE'; }}
-                      >
-                        {dept.name}
-                      </button>
-                    ))}
+              <div className="ai-settings-footer">
+                <span>✓ Đã lưu tự động trên thiết bị này</span>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('chat')}
+                  className="ai-settings-done-btn"
+                >
+                  Xong
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Chat Messages Body */}
+              <div ref={chatBody} className="ai-messages" aria-live="polite">
+                {messages.map((msg, index) => {
+                  const isUser = msg.sender === 'user';
+                  const isLast = index === messages.length - 1;
+                  const visibleText = msg.isStreaming ? msg.displayedText : msg.text;
+                  const showAttachments = !msg.isStreaming;
+
+                  return (
+                    <div
+                      key={msg.id || index}
+                      className={`ai-msg-row ${isUser ? 'is-user' : 'is-ai'}`}
+                    >
+                      <div className="ai-msg-cluster">
+                        {!isUser && (
+                          <div className="ai-mini-avatar" aria-hidden="true">
+                            <FaRobot />
+                          </div>
+                        )}
+
+                        <div className={`ai-bubble ${isUser ? 'ai-bubble-user' : 'ai-bubble-ai'}`}>
+                          {isUser ? visibleText : renderFormattedText(visibleText, msg.isStreaming)}
+                          {msg.isStreaming && <span className="ai-stream-cursor" aria-hidden="true" />}
+
+                          {/* Inline 3-Mode Visual Effects Switcher */}
+                          {showAttachments && msg.showEffectsPicker && (
+                            <div className="ai-inline-section ai-attachments-reveal">
+                              <div className="ai-effects-inline-grid">
+                                {VISUAL_EFFECTS_MODES.map((m) => {
+                                  const active = effectsMode === m.id;
+                                  const palette = MODE_COLORS[m.id];
+                                  return (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => handleSelectEffectsMode(m.id, false)}
+                                      className="ai-effects-mini-btn"
+                                      style={
+                                        active
+                                          ? {
+                                              border: `1.5px solid ${palette.border}`,
+                                              backgroundColor: palette.bg,
+                                              color: palette.text
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      {active ? '✓ ' : ''}
+                                      {m.label.replace(' hiệu ứng', '')}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setViewMode('settings')}
+                                className="ai-action-btn ai-action-secondary"
+                              >
+                                <FaSlidersH aria-hidden="true" /> Mở bảng Cài đặt chi tiết
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Direct Forgot Password CTA */}
+                          {showAttachments && msg.showForgotAction && isLast && (
+                            <div className="ai-inline-section ai-attachments-reveal">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleClose();
+                                  onForgotPassword?.('');
+                                }}
+                                className="ai-action-btn ai-action-secondary"
+                              >
+                                <FaKey aria-hidden="true" /> Mở biểu mẫu Quên mật khẩu
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Auto-fill & Forgot Password Actions for Matched Dept */}
+                          {showAttachments && msg.deptData?.code && isLast && (
+                            <div className="ai-inline-section ai-attachments-reveal">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onAutoFillLogin?.(msg.deptData.code);
+                                  handleClose();
+                                }}
+                                className="ai-action-btn ai-action-primary"
+                              >
+                                <FaCheck aria-hidden="true" /> Điền tên đăng nhập vào ô
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleClose();
+                                  onForgotPassword?.(msg.deptData.code);
+                                }}
+                                className="ai-action-btn ai-action-secondary"
+                              >
+                                <FaKey aria-hidden="true" /> Quên mật khẩu khoa này
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Department Picker Grid */}
+                      {showAttachments && msg.showDeptPicker && isLast && (
+                        <div
+                          role="group"
+                          aria-label="Danh sách 12 khoa"
+                          className="ai-dept-grid ai-attachments-reveal"
+                        >
+                          {departments.length === 0 && (
+                            <div className="ai-dept-status">
+                              {directoryError
+                                ? 'Chưa tải được danh sách tài khoản. Vui lòng liên hệ Phòng KHNV.'
+                                : 'Đang tải danh sách 12 khoa…'}
+                            </div>
+                          )}
+                          {departments.map((dept) => (
+                            <button
+                              type="button"
+                              key={dept.key}
+                              onClick={() => handleSelectDept(dept)}
+                              className="ai-dept-btn"
+                            >
+                              <span className="ai-dept-dot" aria-hidden="true" />
+                              <span>{dept.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {!msg.isStreaming && <span className="ai-msg-time">{msg.time}</span>}
+                    </div>
+                  );
+                })}
+
+                {/* Thinking / Typing Indicator Bubble */}
+                {isThinking && (
+                  <div className="ai-msg-row is-ai" role="status" aria-label="Trợ lý đang soạn phản hồi">
+                    <div className="ai-msg-cluster">
+                      <div className="ai-mini-avatar" aria-hidden="true">
+                        <FaRobot />
+                      </div>
+                      <div className="ai-typing-bubble">
+                        <span className="ai-typing-dots" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span className="ai-typing-label">Đang soạn phản hồi…</span>
+                      </div>
+                    </div>
                   </div>
                 )}
-
-                <span style={{ fontSize: '0.65rem', color: '#94A3B8', marginTop: '3px', padding: '0 4px' }}>
-                  {msg.time}
-                </span>
               </div>
-            ))}
-          </div>
 
-          {/* Quick Questions Carousel */}
-          <div style={{
-            padding: '0.5rem 0.75rem', backgroundColor: '#FFFFFF',
-            borderTop: '1px solid #E2E8F0', overflowX: 'auto', whiteSpace: 'nowrap',
-            display: 'flex', gap: '0.4rem'
-          }}>
-            {QUICK_QUESTIONS.map((q) => (
-              <button
-                key={q.id}
-                onClick={() => handleQuickQuestion(q.id)}
-                style={{
-                  padding: '0.35rem 0.75rem', backgroundColor: '#F1F5F9',
-                  color: '#334155', border: '1px solid #CBD5E1',
-                  borderRadius: '999px', fontSize: '0.72rem', fontWeight: '600',
-                  cursor: 'pointer', flexShrink: 0, transition: 'all 0.15s'
-                }}
-                onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#DBEAFE'; e.currentTarget.style.color = '#1E40AF'; }}
-                onMouseOut={(e) => { e.currentTarget.style.backgroundColor = '#F1F5F9'; e.currentTarget.style.color = '#334155'; }}
-              >
-                {q.label}
-              </button>
-            ))}
-          </div>
+              {/* Quick Prompts Bar ("Tìm tên đăng nhập của khoa" prioritized first) */}
+              <div className="ai-quick-wrap">
+                <div className="ai-quick-heading">
+                  <span>Gợi ý nhanh</span>
+                </div>
+                <div className="ai-quick-rail" role="list" aria-label="Các câu hỏi gợi ý">
+                  {QUICK_QUESTIONS.map((q) => {
+                    const Icon = QUICK_ICONS[q.id] || FaInfoCircle;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => handleQuickQuestion(q.id)}
+                        className={`ai-quick-chip ${q.featured ? 'is-featured' : ''}`}
+                      >
+                        <Icon className="ai-quick-chip-icon" aria-hidden="true" />
+                        <span>{q.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          {/* Chat Input Bar */}
-          <form
-            onSubmit={handleSendMessage}
-            style={{
-              padding: '0.75rem', backgroundColor: '#FFFFFF',
-              borderTop: '1px solid #E2E8F0', display: 'flex', gap: '0.5rem'
-            }}
-          >
-            <input
-              type="text"
-              placeholder="Nhập câu hỏi hoặc tên khoa phòng..."
-              value={inputVal}
-              onChange={(e) => setInputVal(e.target.value)}
-              style={{
-                flex: 1, padding: '0.55rem 0.85rem', fontSize: '0.85rem',
-                border: '1.5px solid #CBD5E1', borderRadius: '999px',
-                outline: 'none', backgroundColor: '#F8FAFC'
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!inputVal.trim()}
-              style={{
-                width: '38px', height: '38px', borderRadius: '50%',
-                backgroundColor: inputVal.trim() ? '#2563EB' : '#94A3B8',
-                color: '#FFFFFF', border: 'none', cursor: inputVal.trim() ? 'pointer' : 'default',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-              }}
-            >
-              <FaPaperPlane style={{ fontSize: '0.85rem' }} />
-            </button>
-          </form>
+              {/* Chat Input Bar */}
+              <form onSubmit={handleSendMessage} className="ai-composer">
+                <input
+                  type="text"
+                  className="ai-composer-input"
+                  placeholder="Hỏi tên khoa, quên mật khẩu, tắt hiệu ứng..."
+                  value={inputVal}
+                  onChange={(e) => setInputVal(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={!inputVal.trim()}
+                  aria-label="Gửi tin nhắn"
+                  className="ai-send-btn"
+                >
+                  <FaPaperPlane style={{ fontSize: '0.82rem' }} />
+                </button>
+              </form>
+            </>
+          )}
         </div>
       )}
     </>

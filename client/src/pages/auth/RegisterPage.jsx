@@ -23,6 +23,7 @@ import {
   FaCompress
 } from 'react-icons/fa';
 import authService from '../../services/authService';
+import { APP_VERSION_TAG } from '../../config/version';
 import MedicalAuthBackground from '../../components/common/MedicalAuthBackground';
 import CaInstallButton from '../../components/auth/CaInstallButton';
 
@@ -884,7 +885,7 @@ const RegisterPage = () => {
 
       {/* Sleek Light Medical Footer */}
       <footer className="auth-footer" style={{
-        padding: '0.45rem 1.5rem',
+        padding: '0.5rem 1.5rem',
         textAlign: 'center',
         fontSize: '0.78rem',
         color: '#475569',
@@ -895,7 +896,7 @@ const RegisterPage = () => {
         zIndex: 10,
         flexShrink: 0
       }}>
-        © 2026 <strong style={{ color: '#0F2C59' }}>Trung Tâm Y Tế Khu Vực Bình Long</strong> — Sở Y Tế Thành Phố Đồng Nai.
+        © {Math.max(2026, new Date().getFullYear())} <strong style={{ color: '#0F2C59' }}>Trung Tâm Y Tế Khu Vực Bình Long</strong> — Sở Y Tế Thành Phố Đồng Nai • <strong style={{ color: '#1E40AF' }}>{APP_VERSION_TAG}</strong>
       </footer>
     </div>
   );

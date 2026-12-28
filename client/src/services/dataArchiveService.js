@@ -687,28 +687,41 @@ export const dataArchiveService = {
         `).join('')}
       </tbody>
     </table>
-    <div style="font-weight: bold; text-transform: uppercase; color: #1E3A8A; margin: 20px 0 8px;">II. Nhân Sự Tăng Cường Thêm Giờ (${staffList.length} Cán Bộ)</div>
+    <div style="font-weight: bold; text-transform: uppercase; color: #1E3A8A; margin: 20px 0 8px;">II. Nhân Sự Tăng Cường Thêm Giờ (${staffList.length} Lượt)</div>
     <table>
       <thead>
         <tr>
-          <th style="width: 5%;">STT</th>
-          <th style="width: 30%;">Khoa Phòng</th>
-          <th style="width: 30%;">Họ Tên Cán Bộ Tăng Cường</th>
-          <th style="width: 20%;">Thời Gian / Ca</th>
-          <th style="width: 15%;">Ghi Chú</th>
+          <th rowspan="2" style="width: 22%;">Họ và tên</th>
+          <th rowspan="2" style="width: 17%;">Đơn vị<br/>(Khoa)</th>
+          <th rowspan="2" style="width: 11%;">Ngày tháng</th>
+          <th rowspan="2" style="width: 24%;">Nội dung công việc</th>
+          <th colspan="3" style="width: 26%;">Thời gian làm thêm</th>
+        </tr>
+        <tr>
+          <th style="width: 8%;">Từ giờ</th>
+          <th style="width: 8%;">Đến giờ</th>
+          <th style="width: 10%;">Tổng số giờ</th>
         </tr>
       </thead>
       <tbody>
-        ${staffList.length === 0 ? '<tr><td colspan="5" style="text-align: center; font-style: italic;">Không có cán bộ tăng cường thêm giờ trong ca trực.</td></tr>' : ''}
-        ${staffList.map((st, i) => `
+        ${staffList.length === 0 ? '<tr><td colspan="7" style="text-align: center; font-style: italic;">Không có cán bộ tăng cường thêm giờ trong ca trực.</td></tr>' : ''}
+        ${staffList.map((st) => {
+          const rowDate = st.date ? String(st.date).slice(0, 10).split('-').reverse().join('/') : dateFormatted;
+          const hoursLabel = st.hours !== null && st.hours !== undefined
+            ? `${st.hours} giờ`
+            : (st.time || '—');
+          return `
           <tr>
-            <td style="text-align: center;">${i + 1}</td>
-            <td style="font-weight: bold;">${escapeHtml(st.departmentName || st.departmentCode)}</td>
-            <td style="color: #047857; font-weight: bold;">${escapeHtml(st.staffName)}</td>
-            <td>${escapeHtml(st.time || 'Ca trực')}</td>
-            <td>${escapeHtml(st.note || '—')}</td>
+            <td style="color: #047857; font-weight: bold;">${escapeHtml(st.staffName || '—')}</td>
+            <td style="font-weight: bold;">${escapeHtml(st.departmentName || st.departmentCode || '—')}</td>
+            <td style="text-align: center;">${escapeHtml(rowDate)}</td>
+            <td>${escapeHtml(st.workContent || st.note || '—')}</td>
+            <td style="text-align: center;">${escapeHtml(st.startTime || '—')}</td>
+            <td style="text-align: center;">${escapeHtml(st.endTime || '—')}</td>
+            <td style="text-align: center; font-weight: bold;">${escapeHtml(hoursLabel)}</td>
           </tr>
-        `).join('')}
+        `;
+        }).join('')}
       </tbody>
     </table>
   </div>
@@ -801,13 +814,57 @@ export const dataArchiveService = {
       ws2.addRow(['Bệnh Nặng', cc.department_name || cc.department_code, cc.patient_name || cc.patientName, cc.age, cc.address, cc.admission_time, cc.medical_history, cc.clinical_symptoms, cc.clinical_tests, cc.diagnosis, cc.treatment, cc.condition_summary]);
     });
 
-    // Sheet 3: Cán Bộ Trực & Thêm Giờ
+    // Sheet 3: Cán Bộ Trực & Thêm Giờ (7 cột chuẩn)
     const ws3 = workbook.addWorksheet('3. Nhân Sự Trực & Thêm Giờ');
-    ws3.addRow(['DANH SÁCH CÁN BỘ TRỰC TĂNG CƯỜNG & THÊM GIỜ - NGÀY ' + date]);
-    ws3.addRow(['STT', 'Khoa Phòng', 'Cán Bộ Tăng Cường', 'Thời Gian', 'BS Trực Chính', 'ĐD Trực Chính', 'Ghi Chú']);
-    (dayData.overtimeStaffList || []).forEach((st, i) => {
-      ws3.addRow([i + 1, st.departmentName || st.departmentCode, st.staffName, st.time, st.doctorOnDuty, st.nurseOnDuty, st.note]);
+    const dateVN = date.split('-').reverse().join('/');
+    ws3.mergeCells('A1:G1');
+    ws3.getCell('A1').value = 'DANH SÁCH NHÂN SỰ TRỰC TĂNG CƯỜNG & THÊM GIỜ - NGÀY ' + dateVN;
+    ws3.getCell('A1').font = { bold: true, size: 12 };
+    ws3.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws3.mergeCells('A2:A3');
+    ws3.mergeCells('B2:B3');
+    ws3.mergeCells('C2:C3');
+    ws3.mergeCells('D2:D3');
+    ws3.mergeCells('E2:G2');
+    ws3.getCell('A2').value = 'Họ và tên';
+    ws3.getCell('B2').value = 'Đơn vị\n(Khoa)';
+    ws3.getCell('C2').value = 'Ngày tháng';
+    ws3.getCell('D2').value = 'Nội dung công việc';
+    ws3.getCell('E2').value = 'Thời gian làm thêm';
+    ws3.getCell('E3').value = 'Từ giờ';
+    ws3.getCell('F3').value = 'Đến giờ';
+    ws3.getCell('G3').value = 'Tổng số giờ';
+    [2, 3].forEach(rNum => {
+      const row = ws3.getRow(rNum);
+      row.height = 22;
+      row.eachCell(c => {
+        c.font = { bold: true };
+        c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      });
     });
+
+    (dayData.overtimeStaffList || []).forEach((st) => {
+      const rowDate = st.date ? String(st.date).slice(0, 10).split('-').reverse().join('/') : dateVN;
+      ws3.addRow([
+        st.staffName || '—',
+        st.departmentName || st.departmentCode || '—',
+        rowDate,
+        st.workContent || st.note || '—',
+        st.startTime || '—',
+        st.endTime || '—',
+        st.hours !== null && st.hours !== undefined ? st.hours : (st.time || '—')
+      ]);
+    });
+    ws3.columns = [
+      { width: 26 },
+      { width: 24 },
+      { width: 14 },
+      { width: 34 },
+      { width: 12 },
+      { width: 12 },
+      { width: 14 }
+    ];
 
     return await workbook.xlsx.writeBuffer();
   },

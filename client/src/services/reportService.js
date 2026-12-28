@@ -13,6 +13,50 @@ const reportService = {
     const response = await api.get(`/reports/${departmentCode}/${date}`, { useCache: false });
     return response.data;
   },
+  getOvertimeUsage: async (date, excludeDepartment = '', excludeDate = '') => {
+    const response = await api.get('/reports/overtime-usage', {
+      params: { date, excludeDepartment, excludeDate },
+      useCache: false
+    });
+    return response.data;
+  },
+  exportDailyOvertimeExcel: async (departmentCode, date) => {
+    try {
+      const response = await api.get(`/reports/${departmentCode}/${date}/overtime-export`, {
+        responseType: 'blob',
+        useCache: false
+      });
+      const disposition = response.headers?.['content-disposition'] || '';
+      const match = /filename="?([^"]+)"?/i.exec(disposition);
+      const filename = match?.[1] || `Giay_Bao_Lam_Them_Gio_C08HD_${String(departmentCode || '').toUpperCase()}_${date}.xlsx`;
+
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      return filename;
+    } catch (err) {
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.error) throw new Error(parsed.error);
+        } catch (parseErr) {
+          if (parseErr instanceof Error && parseErr.message && !parseErr.message.includes('JSON')) {
+            throw parseErr;
+          }
+        }
+      }
+      throw new Error(err?.response?.data?.error || err?.message || 'Không thể xuất file làm thêm giờ Mẫu C08-HD.');
+    }
+  },
   getReportsByDate: async (date) => {
     const response = await api.get(`/admin/departments/${date}`);
     return response.data;

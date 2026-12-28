@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { FaTrashAlt, FaCalendarAlt, FaUndo, FaExclamationTriangle, FaSync } from 'react-icons/fa';
+import { AuthContext } from '../../../contexts/AuthContext';
+import { hasPermission } from '../../../utils/permissions';
 import archiveTrashService from '../../../services/archiveTrashService';
 import ArchiveFolderCard from './ArchiveFolderCard';
 import './archiveTrash.css';
@@ -7,6 +9,8 @@ import './archiveTrash.css';
 const displayDate = date => date.split('-').reverse().join('/');
 
 const ArchiveTrashTab = () => {
+  const { user } = useContext(AuthContext);
+  const canEditArchive = hasPermission(user, 'admin_archive', 'edit');
   const [days, setDays] = useState([]);
   const [selected, setSelected] = useState([]);
   const [preview, setPreview] = useState(null);
@@ -86,8 +90,8 @@ const ArchiveTrashTab = () => {
     {notice && <div className="archive-trash-success" role="status">{notice}</div>}
     {error && <div className="archive-trash-error" role="alert">{error}</div>}
     <div className="archive-trash-toolbar">
-      <div><strong>{days.length} thư mục trong Thùng Rác</strong><span>{selected.length} ngày đã chọn</span></div>
-      <button type="button" className="danger" onClick={showPreview} disabled={!selected.length || busy}>Xem trước và xóa dữ liệu</button>
+      <div><strong>{days.length} thư mục trong Thùng Rác</strong><span>{canEditArchive ? `${selected.length} ngày đã chọn` : 'Chế độ chỉ xem'}</span></div>
+      {canEditArchive && <button type="button" className="danger" onClick={showPreview} disabled={!selected.length || busy}>Xem trước và xóa dữ liệu</button>}
     </div>
     {loading ? <div className="archive-trash-empty">Đang tải danh sách...</div> : days.length === 0 ? <div className="archive-trash-empty">Thùng Rác hiện trống.</div> :
       <div className="archive-trash-list">{days.map(day => <ArchiveFolderCard
@@ -100,10 +104,10 @@ const ArchiveTrashTab = () => {
         counterLabel="PHIẾU KHOA"
         colorTheme="purple"
         statusLabel={day.reason === 'manual' ? 'Chuyển thủ công' : 'Quá 365 ngày'}
-        selected={selected.includes(day.date)}
-        onSelect={() => toggle(day.date)}
+        selected={canEditArchive && selected.includes(day.date)}
+        onSelect={canEditArchive ? () => toggle(day.date) : undefined}
         stats={{ ageDays: day.ageDays, submittedCount: day.reportCount, isFullySubmitted: day.reportCount >= 12, surgeries: day.surgeries, transfers: day.transfers }}
-        secondaryAction={{ label: <><FaUndo /> Hoàn tác</>, onClick: () => restore(day.date) }}
+        secondaryAction={canEditArchive ? { label: <><FaUndo /> Hoàn tác</>, onClick: () => restore(day.date) } : undefined}
       />)}</div>}
 
     {preview && <div className="archive-trash-overlay" role="presentation" onMouseDown={() => setPreview(null)}>

@@ -114,9 +114,9 @@ const NhiemForm = ({ formData, setFormData, transferCases, setTransferCases }) =
         </div>
       </div>
 
-      {chuyenVienCount > 0 && (
+      {(chuyenVienCount > 0 || transferCases.length > 0) && (
         <div style={{ marginBottom: '1.5rem' }}>
-          <TransferCaseForm transferCases={transferCases} setTransferCases={setTransferCases} count={chuyenVienCount} />
+          <TransferCaseForm transferCases={transferCases} setTransferCases={setTransferCases} />
         </div>
       )}
 

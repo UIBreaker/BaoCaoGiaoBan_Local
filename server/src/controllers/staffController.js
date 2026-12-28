@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { hasPagePermission } = require('../config/permissionCatalog');
 
 // 1. Lấy toàn bộ danh sách nhân sự (Hỗ trợ tìm kiếm, lọc theo khoa / chức danh)
 const getAllStaff = async (req, res, next) => {
@@ -41,10 +42,14 @@ const getAllStaff = async (req, res, next) => {
 // 2. Lọc danh sách nhân sự theo khoa của tài khoản đăng nhập
 const getStaffByDepartment = async (req, res, next) => {
   try {
-    // Nếu là admin và có truyền query ?department= thì ưu tiên lấy theo query, ngược lại lấy theo user.departmentCode
-    const departmentCode = (req.user.role === 'admin' && req.query.department)
-      ? req.query.department
-      : req.user.departmentCode;
+    const requestedDept = typeof req.query.department === 'string' ? req.query.department.trim() : '';
+    const canQueryDept = requestedDept && (
+      req.user.role === 'admin'
+      || hasPagePermission(req.user, 'department_report', 'view', requestedDept)
+      || hasPagePermission(req.user, 'admin_reports', 'view')
+      || hasPagePermission(req.user, 'admin_staff', 'view')
+    );
+    const departmentCode = canQueryDept ? requestedDept : req.user.departmentCode;
 
     if (!departmentCode) {
       return res.status(400).json({ success: false, error: 'Thiếu thông tin khoa phòng' });

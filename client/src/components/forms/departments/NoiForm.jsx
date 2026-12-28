@@ -27,7 +27,7 @@ const NoiForm = ({ doctorName, formData = {}, setFormData = () => {}, transferCa
     
     if (field === 'hienCon') {
       updated.manualHienCon = true;
-    } else if (field === 'benhCu' || field === 'benhMoi' || field === 'xuatVien' || field === 'chuyenKhoa') {
+    } else if (!updated.manualHienCon && (field === 'benhCu' || field === 'benhMoi' || field === 'xuatVien' || field === 'chuyenKhoa')) {
       const bc = field === 'benhCu' ? (numValue || 0) : benhCu;
       const bm = field === 'benhMoi' ? (numValue || 0) : benhMoi;
       const ck = field === 'chuyenKhoa' ? (numValue || 0) : chuyenKhoa;

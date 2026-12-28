@@ -13,11 +13,15 @@ const StaffSelectCombobox = ({
   required = false,
   placeholder = 'Tìm theo số (1, 2...) hoặc gõ họ tên...',
   value = '',
+  selectedStaffId = null,
   onChange,
+  onSelectStaff = null,
   doctors = [],
   nurses = [],
   allStaff = [],
   type = 'doctor', // 'doctor' | 'nurse' | 'all'
+  showDepartment = false,
+  listTitle = '',
   icon = null,
   loading = false,
   helpText = ''
@@ -57,7 +61,10 @@ const StaffSelectCombobox = ({
       position: s.position || (type === 'doctor' ? 'Bác sĩ' : 'Điều dưỡng'),
       certificate: s.certificate || '',
       gender: s.gender || '',
-      isPrimaryRole: s.isPrimaryRole
+      department: s.department || '',
+      departmentName: s.department_name || s.department || '',
+      isPrimaryRole: s.isPrimaryRole,
+      raw: s
     }));
   }, [doctors, nurses, allStaff, type]);
 
@@ -77,24 +84,42 @@ const StaffSelectCombobox = ({
       const nameMatch = item.name.toLowerCase().includes(term);
       const posMatch = item.position.toLowerCase().includes(term);
       const certMatch = item.certificate.toLowerCase().includes(term);
+      const deptMatch = showDepartment && item.departmentName.toLowerCase().includes(term);
       const indexMatch = String(item.index) === term;
-      return nameMatch || posMatch || certMatch || indexMatch;
+      return nameMatch || posMatch || certMatch || deptMatch || indexMatch;
     });
-  }, [formattedItems, searchTerm]);
+  }, [formattedItems, searchTerm, showDepartment]);
 
-  // Click outside to close
+  const commitTypedTerm = () => {
+    const trimmed = searchTerm.trim();
+    if (!trimmed) {
+      setIsOpen(false);
+      return;
+    }
+    const exactMatch = filteredItems.find(item => item.name.toLowerCase() === trimmed.toLowerCase()) || null;
+    handleSelect(exactMatch ? exactMatch.name : trimmed, exactMatch);
+  };
+
+  // Click outside to close (auto-commit any free-typed name so users don't lose input)
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
-        setIsOpen(false);
+        const trimmed = searchTerm.trim();
+        if (trimmed) {
+          const exactMatch = filteredItems.find(item => item.name.toLowerCase() === trimmed.toLowerCase()) || null;
+          handleSelect(exactMatch ? exactMatch.name : trimmed, exactMatch);
+        } else {
+          setIsOpen(false);
+        }
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [searchTerm, filteredItems]);
 
-  const handleSelect = (staffName) => {
+  const handleSelect = (staffName, staffItem = null) => {
     onChange(staffName);
+    if (onSelectStaff) onSelectStaff(staffItem?.raw || null, staffName);
     setSearchTerm('');
     setIsOpen(false);
   };
@@ -102,6 +127,7 @@ const StaffSelectCombobox = ({
   const handleClear = (e) => {
     e.stopPropagation();
     onChange('');
+    if (onSelectStaff) onSelectStaff(null, '');
     setSearchTerm('');
     if (inputRef.current) inputRef.current.focus();
   };
@@ -109,8 +135,12 @@ const StaffSelectCombobox = ({
   // Tìm thông tin của nhân sự đang được chọn
   const selectedStaffObj = useMemo(() => {
     if (!value) return null;
+    if (selectedStaffId !== null && selectedStaffId !== undefined) {
+      const byId = formattedItems.find(s => String(s.id) === String(selectedStaffId));
+      if (byId) return byId;
+    }
     return formattedItems.find(s => s.name === value) || null;
-  }, [formattedItems, value]);
+  }, [formattedItems, value, selectedStaffId]);
 
   const isDoctorRole = (pos = '') => pos.toLowerCase().includes('bác sĩ') || pos.toLowerCase().includes('bs');
 
@@ -153,8 +183,18 @@ const StaffSelectCombobox = ({
 
         {/* Display selected staff badge or input */}
         {value && !isOpen ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, overflow: 'hidden' }}>
-            <span style={{ fontWeight: '700', color: '#0F172A', fontSize: '0.95rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+            <span
+              title={value}
+              style={{
+                fontWeight: '700',
+                color: '#0F172A',
+                fontSize: '0.92rem',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
               {value}
             </span>
             {selectedStaffObj && (
@@ -165,14 +205,11 @@ const StaffSelectCombobox = ({
                 borderRadius: '12px',
                 backgroundColor: isDoctorRole(selectedStaffObj.position) ? '#EFF6FF' : '#F0FDF4',
                 color: isDoctorRole(selectedStaffObj.position) ? '#1D4ED8' : '#15803D',
-                border: isDoctorRole(selectedStaffObj.position) ? '1px solid #BFDBFE' : '1px solid #BBF7D0'
+                border: isDoctorRole(selectedStaffObj.position) ? '1px solid #BFDBFE' : '1px solid #BBF7D0',
+                whiteSpace: 'nowrap',
+                flexShrink: 0
               }}>
                 {selectedStaffObj.position}
-              </span>
-            )}
-            {selectedStaffObj?.certificate && (
-              <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'none', md: 'inline' }}>
-                ({selectedStaffObj.certificate})
               </span>
             )}
           </div>
@@ -191,10 +228,13 @@ const StaffSelectCombobox = ({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 if (filteredItems.length > 0) {
-                  handleSelect(filteredItems[0].name);
+                  handleSelect(filteredItems[0].name, filteredItems[0]);
                 } else if (searchTerm.trim()) {
-                  handleSelect(searchTerm.trim());
+                  handleSelect(searchTerm.trim(), null);
                 }
+              } else if (e.key === 'Tab') {
+                if (searchTerm.trim()) commitTypedTerm();
+                else setIsOpen(false);
               } else if (e.key === 'Escape') {
                 setIsOpen(false);
               }
@@ -278,7 +318,7 @@ const StaffSelectCombobox = ({
             display: 'flex',
             justifyContent: 'space-between'
           }}>
-            <span>Danh sách nhân sự khoa ({filteredItems.length})</span>
+            <span>{listTitle || 'Danh sách nhân sự khoa'} ({filteredItems.length})</span>
             <span style={{ color: '#2563EB', textTransform: 'none', fontWeight: '500' }}>Gõ số hoặc tên</span>
           </div>
 
@@ -288,7 +328,7 @@ const StaffSelectCombobox = ({
               {searchTerm.trim() && (
                 <button
                   type="button"
-                  onClick={() => handleSelect(searchTerm.trim())}
+                  onClick={() => handleSelect(searchTerm.trim(), null)}
                   style={{
                     backgroundColor: '#EFF6FF',
                     color: '#1D4ED8',
@@ -310,13 +350,15 @@ const StaffSelectCombobox = ({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '4px' }}>
               {filteredItems.map((item) => {
-                const isSelected = value === item.name;
+                const isSelected = selectedStaffId !== null && selectedStaffId !== undefined
+                  ? String(item.id) === String(selectedStaffId)
+                  : value === item.name;
                 const isDoc = isDoctorRole(item.position);
 
                 return (
                   <div
                     key={item.id || item.index}
-                    onClick={() => handleSelect(item.name)}
+                    onClick={() => handleSelect(item.name, item)}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -369,6 +411,19 @@ const StaffSelectCombobox = ({
                         }}>
                           {isDoc ? '👨‍⚕️ ' : '👩‍⚕️ '} {item.position}
                         </span>
+
+                        {showDepartment && item.departmentName && (
+                          <span style={{
+                            fontSize: '0.68rem',
+                            fontWeight: '700',
+                            padding: '1px 6px',
+                            borderRadius: '10px',
+                            backgroundColor: '#FEF3C7',
+                            color: '#92400E'
+                          }}>
+                            {item.departmentName}
+                          </span>
+                        )}
                       </div>
 
                       {/* Certificate code */}

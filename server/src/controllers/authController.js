@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { loadUserPermissions } = require('../config/permissionCatalog');
 
 async function findLogin(username, allowAdminAlias = false) {
   const [[core]] = await pool.execute('SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND deleted_at IS NULL', [username]);
@@ -15,7 +16,7 @@ async function findLogin(username, allowAdminAlias = false) {
   return staff ? { account: staff, source: 'system' } : null;
 }
 
-const accountData = (user, source) => ({
+const accountData = (user, source, permissions = {}) => ({
   id: user.id,
   username: user.username,
   full_name: user.full_name || user.department_name,
@@ -29,10 +30,11 @@ const accountData = (user, source) => ({
   position: user.position || '',
   signature_url: user.signature_url || '',
   bio: user.bio || '',
-  source
+  source,
+  permissions
 });
 
-function sessionData(user, source) {
+function sessionData(user, source, permissions = {}) {
   return {
     token: jwt.sign({
       userId: user.id,
@@ -42,7 +44,7 @@ function sessionData(user, source) {
       source,
       authVersion: user.auth_version
     }, process.env.JWT_SECRET, { expiresIn: '30d' }),
-    user: accountData(user, source)
+    user: accountData(user, source, permissions)
   };
 }
 
@@ -78,7 +80,13 @@ const login = async (req, res, next) => {
     if (source === 'system') {
       await pool.execute('UPDATE system_users SET last_login_at = NOW() WHERE id = ? AND auth_version = ?', [account.id, account.auth_version]);
     }
-    return res.json({ success: true, data: sessionData(account, source) });
+    const permissions = await loadUserPermissions(pool, {
+      id: account.id,
+      source,
+      role: account.role,
+      departmentCode: account.department_code
+    });
+    return res.json({ success: true, data: sessionData(account, source, permissions) });
   } catch (error) {
     next(error);
   }
@@ -93,7 +101,10 @@ const getMe = async (req, res, next) => {
       [table, userId]
     );
     if (!user) return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
-    res.set('Cache-Control', 'no-store').json({ success: true, data: { ...user, source } });
+    res.set('Cache-Control', 'no-store').json({
+      success: true,
+      data: { ...user, source, permissions: req.user.permissions || {} }
+    });
   } catch (error) {
     next(error);
   }

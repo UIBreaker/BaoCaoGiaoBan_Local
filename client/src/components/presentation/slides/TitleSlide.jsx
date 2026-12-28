@@ -6,11 +6,12 @@ import {
 } from 'react-icons/fa';
 
 // Digital Slot Machine / Rolling Number Component
-const RollingNumberCounter = ({ value, duration = 1500 }) => {
+const RollingNumberCounter = ({ value, duration = 1500, active = true }) => {
   const [displayValue, setDisplayValue] = useState(0);
   const [isDone, setIsDone] = useState(false);
 
   useEffect(() => {
+    if (!active) return;
     const target = Number(value) || 0;
     if (target === 0) {
       setDisplayValue(0);
@@ -47,7 +48,7 @@ const RollingNumberCounter = ({ value, duration = 1500 }) => {
 
     animId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(animId);
-  }, [value, duration]);
+  }, [value, duration, active]);
 
   return (
     <span style={{
@@ -61,7 +62,7 @@ const RollingNumberCounter = ({ value, duration = 1500 }) => {
   );
 };
 
-const TitleSlide = ({ selectedDate, reportsCount = 12, summary = {}, isFullscreen }) => {
+const TitleSlide = ({ selectedDate, reportsCount = 12, summary = {}, isFullscreen, isIntroActive = false }) => {
   const tongSoKham = summary.tongSoKham || 0;
   const chuyenVien = summary.chuyenVien || 0;
   const phauThuat = summary.phauThuat || 0;
@@ -275,7 +276,7 @@ const TitleSlide = ({ selectedDate, reportsCount = 12, summary = {}, isFullscree
               lineHeight: 1,
               margin: '0.25rem 0'
             }}>
-              <RollingNumberCounter value={card.val} duration={1200 + idx * 150} />
+              <RollingNumberCounter value={card.val} duration={1200 + idx * 150} active={!isIntroActive} />
             </div>
 
             <div>

@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { FaForward, FaExpand, FaTv, FaHospital, FaHeartbeat, FaCalendarAlt, FaShieldAlt } from 'react-icons/fa';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useVisualEffectsMode } from '../../utils/visualEffects';
 
-// Helper: Format Vietnamese Date
 const formatVietnameseDate = (dateStr) => {
   if (!dateStr) return '';
   const parts = String(dateStr).split('-');
@@ -10,196 +9,181 @@ const formatVietnameseDate = (dateStr) => {
     const dateObj = new Date(`${y}-${m}-${d}T00:00:00`);
     const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
     const dayName = isNaN(dateObj.getTime()) ? '' : days[dateObj.getDay()];
-    return `${dayName ? dayName + ', ' : ''}ngày ${d.padStart(2, '0')} tháng ${m.padStart(2, '0')} năm ${y}`;
+    return `${dayName ? dayName + ', ' : ''}${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
   }
   return dateStr;
 };
 
-// Play a prestigious, majestic, and ambient orchestral chime using Web Audio API
-const playGentleCinematicChime = () => {
+// Restrained studio "TU-DUM" cinema bass + warm low-mid orchestral sustain (no cheesy chimes)
+const playStudioTudum = () => {
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return;
     const ctx = new AudioContextClass();
-
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 
     const now = ctx.currentTime;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-14, now);
+    compressor.ratio.setValueAtTime(5, now);
+    compressor.connect(ctx.destination);
 
-    // 1. Deep Majestic Warm Ambient Sub Bass (65.4Hz - C2)
-    const subOsc = ctx.createOscillator();
-    const subGain = ctx.createGain();
-    subOsc.type = 'sine';
-    subOsc.frequency.setValueAtTime(65.41, now);
-    subOsc.frequency.exponentialRampToValueAtTime(55.0, now + 2.5);
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.85, now);
+    master.connect(compressor);
 
-    subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.linearRampToValueAtTime(0.22, now + 0.5);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
-
-    subOsc.connect(subGain);
-    subGain.connect(ctx.destination);
-    subOsc.start(now);
-    subOsc.stop(now + 3.0);
-
-    // 2. Pure Warm Sine Pad Harmonics (C3, E3, G3, B3, C4, E4)
-    [130.81, 164.81, 196.0, 246.94, 261.63, 329.63].forEach((freq, idx) => {
+    const hit = (start, startHz, endHz, peak, decay) => {
       const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
       const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startHz, start);
+      osc.frequency.exponentialRampToValueAtTime(endHz, start + 0.14);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(220, start);
+      lp.frequency.exponentialRampToValueAtTime(75, start + decay);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + decay);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + decay + 0.05);
 
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now);
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(endHz * 1.12, start);
+      sub.frequency.exponentialRampToValueAtTime(Math.max(32, endHz * 0.82), start + decay * 0.7);
+      subGain.gain.setValueAtTime(0.0001, start);
+      subGain.gain.linearRampToValueAtTime(peak * 0.9, start + 0.018);
+      subGain.gain.exponentialRampToValueAtTime(0.0001, start + decay);
+      sub.connect(subGain);
+      subGain.connect(master);
+      sub.start(start);
+      sub.stop(start + decay + 0.05);
+    };
 
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.07 / (idx + 1), now + 0.6);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+    // "TU" -> "DUM"
+    hit(now + 0.05, 132, 58, 0.42, 0.30);
+    hit(now + 0.29, 102, 41.2, 0.62, 1.85);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 3.0);
+    // Restrained warm studio low-mid chord (C3, G3, D4, E4)
+    [130.81, 196.0, 293.66, 329.63].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const t = now + 0.30;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(320, t);
+      lp.frequency.exponentialRampToValueAtTime(1100 + idx * 140, t + 0.7);
+      lp.frequency.exponentialRampToValueAtTime(380, t + 2.25);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.065 / (idx * 0.35 + 1), t + 0.38);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.35);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(master);
+      osc.start(t);
+      osc.stop(t + 2.45);
     });
 
-    // 3. Gentle Crystal High Chimes & Arpeggio (523.25Hz, 659.25Hz, 783.99Hz, 1046.5Hz)
-    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq, idx) => {
-      const chimeOsc = ctx.createOscillator();
-      const chimeGain = ctx.createGain();
-
-      chimeOsc.type = 'sine';
-      chimeOsc.frequency.setValueAtTime(freq, now + 0.12 * idx);
-
-      chimeGain.gain.setValueAtTime(0.0001, now + 0.12 * idx);
-      chimeGain.gain.linearRampToValueAtTime(0.05, now + 0.12 * idx + 0.15);
-      chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.7);
-
-      chimeOsc.connect(chimeGain);
-      chimeGain.connect(ctx.destination);
-      chimeOsc.start(now + 0.12 * idx);
-      chimeOsc.stop(now + 2.9);
-    });
-
-  } catch (err) {}
+    setTimeout(() => ctx.close().catch(() => {}), 3100);
+  } catch {}
 };
 
-const CinematicNetflixIntro = ({ date = '', onComplete }) => {
-  const [phase, setPhase] = useState('start'); // 'start' -> 'bloom' -> 'zoom' -> 'done'
-  const containerRef = useRef(null);
-  const canvasRef = useRef(null);
+// Crisp, slender, high-contrast glass prism rays (2px–14px) inspired by real Netflix optical refraction
+// Strictly tuned to TTYT Bình Long brand tones: Royal Navy, Azure, Ice White, Medical Emerald, subtle Crimson
+const PRISM_RAYS = [
+  { pos: -18, w: 3,  color: '#1E3A8A', alpha: 0.72, spread: -38, delay: '1.96s' },
+  { pos: -15, w: 10, color: '#0369A1', alpha: 0.52, spread: -32, delay: '1.93s' },
+  { pos: -12, w: 2,  color: '#7DD3FC', alpha: 0.92, spread: -26, delay: '1.95s' },
+  { pos: -9.5, w: 12, color: '#0284C7', alpha: 0.56, spread: -21, delay: '1.91s' },
+  { pos: -7,  w: 2,  color: '#FFFFFF', alpha: 0.95, spread: -15, delay: '1.92s' },
+  { pos: -5,  w: 6,  color: '#DC2626', alpha: 0.62, spread: -11, delay: '1.94s' },
+  { pos: -3.2, w: 9, color: '#0EA5E9', alpha: 0.64, spread: -7,  delay: '1.90s' },
+  { pos: -1.6, w: 2, color: '#E0F2FE', alpha: 0.96, spread: -3.5, delay: '1.89s' },
+  { pos: 0,   w: 14, color: '#38BDF8', alpha: 0.58, spread: 0,   delay: '1.88s' },
+  { pos: 0,   w: 2,  color: '#FFFFFF', alpha: 1.0,  spread: 0,   delay: '1.88s' },
+  { pos: 1.6, w: 2,  color: '#CCFBF1', alpha: 0.96, spread: 3.5, delay: '1.89s' },
+  { pos: 3.2, w: 9,  color: '#10B981', alpha: 0.62, spread: 7,   delay: '1.90s' },
+  { pos: 5,   w: 5,  color: '#0D9488', alpha: 0.66, spread: 11,  delay: '1.94s' },
+  { pos: 7,   w: 2,  color: '#FFFFFF', alpha: 0.95, spread: 15,  delay: '1.92s' },
+  { pos: 9.5, w: 12, color: '#059669', alpha: 0.54, spread: 21,  delay: '1.91s' },
+  { pos: 12,  w: 2,  color: '#6EE7B7', alpha: 0.92, spread: 26,  delay: '1.95s' },
+  { pos: 15,  w: 10, color: '#0284C7', alpha: 0.50, spread: 32,  delay: '1.93s' },
+  { pos: 18,  w: 3,  color: '#1D4ED8', alpha: 0.72, spread: 38,  delay: '1.96s' }
+];
 
-  // Request fullscreen immediately upon mounting or user interaction
-  const requestFullScreenMode = () => {
-    try {
-      if (!document.fullscreenElement) {
-        const el = document.documentElement || document.body;
-        if (el.requestFullscreen) {
-          el.requestFullscreen().catch(() => {});
-        } else if (el.webkitRequestFullscreen) {
-          el.webkitRequestFullscreen().catch(() => {});
-        }
-      }
-    } catch (e) {}
-  };
+const CinematicNetflixIntro = ({ date = '', reportsCount = 12, onComplete }) => {
+  const [effectsMode] = useVisualEffectsMode();
+  const isOff = effectsMode === 'off';
+
+  const [skipping, setSkipping] = useState(false);
+  const completedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
 
   useEffect(() => {
-    requestFullScreenMode();
-    playGentleCinematicChime();
-
-    // Soft Ambient Dust Particles Canvas (Ethereal & Smooth)
-    const canvas = canvasRef.current;
-    let animId;
-    if (canvas) {
-      const ctx = canvas.getContext('2d');
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-
-      const particles = Array.from({ length: 80 }, () => ({
-        x: Math.random() * canvas.width,
-        y: Math.random() * canvas.height,
-        radius: Math.random() * 2.5 + 0.8,
-        vx: (Math.random() - 0.5) * 0.45,
-        vy: -Math.random() * 0.55 - 0.2,
-        alpha: Math.random() * 0.65 + 0.25,
-        color: ['#38BDF8', '#60A5FA', '#FDE047', '#A7F3D0', '#FFFFFF', '#34D399'][Math.floor(Math.random() * 6)]
-      }));
-
-      const render = () => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-        particles.forEach((p) => {
-          p.x += p.vx;
-          p.y += p.vy;
-          if (p.y < -10) p.y = canvas.height + 10;
-          if (p.x < -10) p.x = canvas.width + 10;
-          if (p.x > canvas.width + 10) p.x = -10;
-
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-          ctx.fillStyle = p.color;
-          ctx.globalAlpha = p.alpha;
-          ctx.shadowBlur = 10;
-          ctx.shadowColor = p.color;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.globalAlpha = 1;
-        });
-
-        animId = requestAnimationFrame(render);
-      };
-      render();
-    }
-
-    // Cinematic Timeline Progression
-    const t1 = setTimeout(() => {
-      setPhase('bloom');
-      requestFullScreenMode();
-    }, 60);
-
-    const t2 = setTimeout(() => {
-      setPhase('zoom');
-    }, 2400);
-
-    const t3 = setTimeout(() => {
-      setPhase('done');
-      if (onComplete) onComplete();
-    }, 2950);
-
-    // Keyboard Shortcuts (Space, Enter, Escape, F)
-    const handleKeyDown = (e) => {
-      if (['Space', 'Enter', 'Escape', 'KeyF'].includes(e.code)) {
-        requestFullScreenMode();
-        if (onComplete) onComplete();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-      cancelAnimationFrame(animId);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
+    onCompleteRef.current = onComplete;
   }, [onComplete]);
 
-  const handleSkip = (e) => {
-    e.stopPropagation();
-    requestFullScreenMode();
-    if (onComplete) onComplete();
-  };
+  const triggerComplete = useCallback(() => {
+    if (completedRef.current) return;
+    completedRef.current = true;
+    onCompleteRef.current?.();
+  }, []);
+
+  const handleSkip = useCallback((e) => {
+    if (e) e.stopPropagation();
+    if (completedRef.current) return;
+    setSkipping(true);
+    setTimeout(triggerComplete, isOff ? 30 : 200);
+  }, [isOff, triggerComplete]);
+
+  useEffect(() => {
+    playStudioTudum();
+
+    // Pure CSS GPU timeline finishes cleanly at 2.95s
+    const endTimer = setTimeout(triggerComplete, isOff ? 1050 : 2980);
+
+    const handleKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (['Space', 'Enter', 'Escape', 'KeyS'].includes(e.code) || e.key?.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSkip();
+      } else if (e.code === 'KeyF') {
+        e.preventDefault();
+        try {
+          if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen?.().catch(() => {});
+          }
+        } catch {}
+        handleSkip();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      clearTimeout(endTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [handleSkip, isOff, triggerComplete]);
+
+  const submittedCount = typeof reportsCount === 'number' && reportsCount > 0 ? reportsCount : 12;
 
   return (
     <div
-      ref={containerRef}
+      className={skipping ? 'st-nf-root st-nf-skipping' : isOff ? 'st-nf-root st-nf-static' : 'st-nf-root'}
       onClick={handleSkip}
       style={{
         position: 'fixed',
-        top: 0,
-        left: 0,
+        inset: 0,
         width: '100vw',
         height: '100vh',
-        backgroundColor: '#040B17',
+        backgroundColor: '#030814',
         zIndex: 999999,
         display: 'flex',
         flexDirection: 'column',
@@ -208,307 +192,341 @@ const CinematicNetflixIntro = ({ date = '', onComplete }) => {
         overflow: 'hidden',
         cursor: 'pointer',
         userSelect: 'none',
-        perspective: '1200px',
-        transition: 'opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1)',
-        opacity: phase === 'done' ? 0 : 1
+        contain: 'strict',
+        fontFamily: "var(--font-main, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)"
       }}
     >
       <style>{`
-        @keyframes softHaloSpin {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
+        .st-nf-root {
+          animation: stNfStageOut 0.46s cubic-bezier(0.22, 1, 0.36, 1) 2.48s forwards;
+          will-change: opacity;
+        }
+        .st-nf-static,
+        .st-nf-static * {
+          animation: none !important;
+        }
+        .st-nf-skipping {
+          animation: none !important;
+          opacity: 0 !important;
+          transition: opacity 0.2s ease-out !important;
+          pointer-events: none !important;
         }
 
-        @keyframes softHaloSpinReverse {
-          0% { transform: rotate(360deg); }
-          100% { transform: rotate(0deg); }
+        @keyframes stNfStageOut {
+          0% { opacity: 1; }
+          100% { opacity: 0; }
         }
 
-        @keyframes softShockwave {
+        /* Beat 1 ("TU"): Razor-sharp 2px optical hairline draws vertically from center */
+        @keyframes stNfAxisDraw {
+          0% { transform: scaleY(0); opacity: 0; }
+          25% { transform: scaleY(1); opacity: 0.95; }
+          70% { transform: scaleY(1); opacity: 0.35; }
+          100% { transform: scaleY(1.1); opacity: 0; }
+        }
+
+        /* Beat 1-3: Crisp monumental crest & typography — zero bounce, pure editorial poise */
+        @keyframes stNfHero {
+          0% { transform: scale(0.90) translate3d(0, 10px, 0); opacity: 0; }
+          16% { transform: scale(1) translate3d(0, 0, 0); opacity: 1; }
+          70% { transform: scale(1.015) translate3d(0, 0, 0); opacity: 1; }
+          92% { transform: scale(1.20) translate3d(0, 0, 0); opacity: 0; }
+          100% { transform: scale(1.24) translate3d(0, 0, 0); opacity: 0; }
+        }
+
+        @keyframes stNfTextIn {
+          0% { transform: translate3d(0, 10px, 0); opacity: 0; }
+          100% { transform: translate3d(0, 0, 0); opacity: 1; }
+        }
+
+        @keyframes stNfRuleExpand {
+          0% { transform: scaleX(0); opacity: 0; }
+          100% { transform: scaleX(1); opacity: 1; }
+        }
+
+        /* Single restrained studio gloss glint across the crest */
+        @keyframes stNfGlassSweep {
+          0% { transform: translateX(-140%) skewX(-24deg); opacity: 0; }
+          24% { opacity: 0.55; }
+          68% { transform: translateX(190%) skewX(-24deg); opacity: 0; }
+          100% { transform: translateX(190%) skewX(-24deg); opacity: 0; }
+        }
+
+        /* Beat 3: Crisp Netflix-style optical glass refraction rays fanning outward in perspective */
+        @keyframes stNfPrismRay {
           0% {
-            transform: scale(0.3);
-            opacity: 0.85;
-            border-width: 3px;
+            transform: translate3d(0, 0, 0) scaleX(0.4) scaleY(0.55);
+            opacity: 0;
+          }
+          26% {
+            transform: translate3d(calc(var(--spread) * 0.28vw), 0, 0) scaleX(1) scaleY(1);
+            opacity: var(--alpha);
           }
           100% {
-            transform: scale(2.9);
+            transform: translate3d(calc(var(--spread) * 1.45vw), 0, 0) scaleX(2.4) scaleY(1.12);
             opacity: 0;
-            border-width: 1px;
           }
         }
 
-        @keyframes subtleGlowPulse {
-          0%, 100% { opacity: 0.6; transform: scale(1); }
-          50% { opacity: 0.95; transform: scale(1.06); }
+        @keyframes stNfProgress {
+          0% { transform: scaleX(0); }
+          100% { transform: scaleX(1); }
         }
 
-        @keyframes ecgIntroFlow {
-          0% { stroke-dashoffset: 600; }
-          100% { stroke-dashoffset: 0; }
+        .st-nf-skip {
+          transition: color 0.16s ease, border-color 0.16s ease;
+        }
+        .st-nf-skip:hover {
+          color: #FFFFFF !important;
+          border-color: rgba(255, 255, 255, 0.42) !important;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .st-nf-root,
+          .st-nf-root * {
+            animation-duration: 0.3s !important;
+            animation-delay: 0s !important;
+          }
         }
       `}</style>
 
-      {/* 1. Canvas Gentle Dust Particles */}
-      <canvas
-        ref={canvasRef}
+      {/* Subtle architectural dark-navy depth (ultra-clean, zero milky fog) */}
+      <div
+        aria-hidden="true"
         style={{
           position: 'absolute',
-          top: 0,
-          left: 0,
-          width: '100%',
-          height: '100%',
-          zIndex: 1,
+          inset: 0,
+          background: 'radial-gradient(ellipse 64% 58% at 50% 46%, #0B1E42 0%, #050D1E 54%, #02050D 100%)',
           pointerEvents: 'none'
         }}
       />
 
-      {/* 2. Deep Royal Navy & Space Vignette Backdrop */}
-      <div style={{
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: 'radial-gradient(circle at center, #0F2C59 0%, #081B38 45%, #030813 100%)',
-        zIndex: 2
-      }} />
-
-      {/* 3. Soft Ambient Radial Light Blooms behind Center */}
-      <div style={{
-        position: 'absolute',
-        width: '750px',
-        height: '750px',
-        borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, rgba(16, 185, 129, 0.15) 45%, transparent 75%)',
-        filter: 'blur(55px)',
-        zIndex: 3,
-        animation: 'subtleGlowPulse 4s ease-in-out infinite',
-        pointerEvents: 'none'
-      }} />
-
-      {/* 4. Elegant Expanding Concentric Wave Rings */}
-      {phase !== 'start' && (
-        <>
-          <div style={{
+      {/* Beat 1 ("TU"): Single razor-sharp 2px vertical light line */}
+      {!isOff && (
+        <div
+          aria-hidden="true"
+          style={{
             position: 'absolute',
-            width: '340px',
-            height: '340px',
-            borderRadius: '50%',
-            border: '2px solid rgba(56, 189, 248, 0.7)',
-            boxShadow: '0 0 45px rgba(56, 189, 248, 0.4)',
-            animation: 'softShockwave 2.3s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-            zIndex: 4,
-            pointerEvents: 'none'
-          }} />
-          <div style={{
-            position: 'absolute',
-            width: '340px',
-            height: '340px',
-            borderRadius: '50%',
-            border: '2px solid rgba(52, 211, 153, 0.6)',
-            boxShadow: '0 0 45px rgba(52, 211, 153, 0.35)',
-            animation: 'softShockwave 2.3s 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-            zIndex: 4,
-            pointerEvents: 'none'
-          }} />
-        </>
+            width: '2px',
+            height: '58vh',
+            background: 'linear-gradient(180deg, transparent 0%, #0284C7 22%, #FFFFFF 50%, #10B981 78%, transparent 100%)',
+            animation: 'stNfAxisDraw 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.04s both',
+            pointerEvents: 'none',
+            willChange: 'transform, opacity'
+          }}
+        />
       )}
 
-      {/* 5. Center Hero Logo & Hospital Information (Seamless 3D Scale) */}
-      <div style={{
-        position: 'relative',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10,
-        transform: phase === 'zoom' 
-          ? 'scale(3.8) translateZ(400px)' 
-          : (phase === 'bloom' ? 'scale(1.02)' : 'scale(0.5)'),
-        opacity: phase === 'zoom' ? 0 : (phase === 'bloom' ? 1 : 0),
-        filter: phase === 'zoom' ? 'blur(16px) brightness(2.2)' : 'blur(0px)',
-        transition: phase === 'zoom' 
-          ? 'transform 0.55s cubic-bezier(0.7, 0, 0.2, 1), opacity 0.5s ease-out, filter 0.5s ease-out' 
-          : 'transform 0.85s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.6s ease-out',
-        willChange: 'transform, opacity, filter'
-      }}>
-        
-        {/* Soft Radial Backlight behind Logo */}
-        <div style={{
-          position: 'absolute',
-          width: '300px',
-          height: '300px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(56, 189, 248, 0.5) 0%, rgba(37, 99, 235, 0.3) 50%, transparent 75%)',
-          filter: 'blur(35px)',
-          zIndex: -1
-        }} />
+      {/* Beat 3: Razor-sharp Netflix-style vertical glass prism rays */}
+      {!isOff && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            zIndex: 8
+          }}
+        >
+          {PRISM_RAYS.map((ray, i) => (
+            <div
+              key={i}
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: `calc(50% + ${ray.pos}vw)`,
+                width: `${ray.w}px`,
+                marginLeft: `-${ray.w / 2}px`,
+                background: `linear-gradient(180deg, transparent 0%, ${ray.color} 22%, ${ray.color} 78%, transparent 100%)`,
+                mixBlendMode: 'screen',
+                '--spread': ray.spread,
+                '--alpha': ray.alpha,
+                animation: `stNfPrismRay 0.86s cubic-bezier(0.28, 0, 0.18, 1) ${ray.delay} both`,
+                willChange: 'transform, opacity'
+              }}
+            />
+          ))}
+        </div>
+      )}
 
-        {/* Elegant Thin Spinning Luminous Rings */}
+      {/* Center Editorial Lockup — zero clutter, razor-sharp contrast */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 10,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          maxWidth: '960px',
+          width: '90%',
+          animation: isOff ? 'none' : 'stNfHero 2.65s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both',
+          willChange: 'transform, opacity'
+        }}
+      >
+        {/* Clean Crest inside Single Precision Hairline Bezel */}
         <div style={{
-          position: 'absolute',
-          width: '220px',
-          height: '220px',
+          position: 'relative',
+          width: '132px',
+          height: '132px',
           borderRadius: '50%',
-          border: '1.5px dashed rgba(56, 189, 248, 0.6)',
-          animation: 'softHaloSpin 18s linear infinite',
-          zIndex: 0
-        }} />
-        <div style={{
-          position: 'absolute',
-          width: '245px',
-          height: '245px',
-          borderRadius: '50%',
-          border: '1.5px dotted rgba(52, 211, 153, 0.5)',
-          animation: 'softHaloSpinReverse 22s linear infinite',
-          zIndex: 0
-        }} />
-
-        {/* Circular Emblem with Pure White Glass Shell */}
-        <div style={{
-          width: '160px',
-          height: '160px',
-          borderRadius: '50%',
+          padding: '7px',
           backgroundColor: '#FFFFFF',
-          padding: '8px',
-          boxShadow: '0 0 50px rgba(56, 189, 248, 0.7), 0 0 100px rgba(37, 99, 235, 0.4), 0 0 0 6px rgba(255, 255, 255, 0.95)',
+          boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.22), 0 0 0 10px rgba(255, 255, 255, 0.04), 0 24px 56px rgba(0, 0, 0, 0.65)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'hidden',
-          position: 'relative',
-          zIndex: 2,
+          marginBottom: '2rem',
           boxSizing: 'border-box'
         }}>
           <img
             src="/logo.png"
             alt="Logo TTYT Bình Long"
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-              borderRadius: '50%',
-              display: 'block'
-            }}
+            style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%', display: 'block' }}
           />
+          {!isOff && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '46%',
+                background: 'linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72), transparent)',
+                animation: 'stNfGlassSweep 1.5s ease-out 0.38s 1 both',
+                pointerEvents: 'none',
+                willChange: 'transform, opacity'
+              }}
+            />
+          )}
         </div>
 
-        {/* Upper Agency Subtitle */}
+        {/* Restrained Agency Eyebrow */}
         <div style={{
-          marginTop: '1.8rem',
-          fontSize: '0.92rem',
-          fontWeight: '900',
-          color: '#93C5FD',
+          fontSize: '0.82rem',
+          fontWeight: '700',
+          color: '#94A3B8',
           textTransform: 'uppercase',
-          letterSpacing: '4px',
-          opacity: phase !== 'start' ? 1 : 0,
-          transition: 'opacity 0.6s ease-out 0.2s',
-          textShadow: '0 0 15px rgba(56, 189, 248, 0.8)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem'
+          letterSpacing: '0.32em',
+          marginBottom: '0.7rem',
+          animation: isOff ? 'none' : 'stNfTextIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both'
         }}>
-          <FaHospital style={{ color: '#38BDF8' }} /> SỞ Y TẾ THÀNH PHỐ ĐỒNG NAI
+          SỞ Y TẾ THÀNH PHỐ ĐỒNG NAI
         </div>
 
-        {/* Main Hospital Name */}
+        {/* Monumental Crisp White Title (Zero rainbow gradient, zero glow muddiness) */}
         <h1 style={{
-          margin: '0.35rem 0 0 0',
-          fontSize: '2.1rem',
-          fontWeight: '900',
+          margin: 0,
+          fontSize: 'clamp(1.75rem, 3.4vw, 2.75rem)',
+          fontWeight: '800',
           color: '#FFFFFF',
           textTransform: 'uppercase',
-          letterSpacing: phase !== 'start' ? '5px' : '1px',
-          transition: 'letter-spacing 1.2s cubic-bezier(0.16, 1, 0.3, 1)',
-          textAlign: 'center',
-          textShadow: '0 0 25px rgba(255, 255, 255, 0.6), 0 0 50px rgba(56, 189, 248, 0.4), 0 4px 12px rgba(0,0,0,0.7)',
-          lineHeight: 1.25
+          letterSpacing: '0.14em',
+          lineHeight: 1.22,
+          animation: isOff ? 'none' : 'stNfTextIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both'
         }}>
           TRUNG TÂM Y TẾ KHU VỰC BÌNH LONG
         </h1>
 
-        {/* Presentation Topic Pill with Luminous Glow */}
+        {/* Single 1px Precision Divider (Azure -> Emerald) */}
         <div style={{
-          marginTop: '1.15rem',
-          background: 'linear-gradient(90deg, rgba(37, 99, 235, 0.35), rgba(56, 189, 248, 0.5), rgba(16, 185, 129, 0.35))',
-          border: '1.5px solid rgba(56, 189, 248, 0.8)',
-          borderRadius: '35px',
-          padding: '0.65rem 1.95rem',
-          color: '#FFFFFF',
-          fontWeight: '900',
-          fontSize: '1.02rem',
-          letterSpacing: '2px',
+          width: '220px',
+          height: '1.5px',
+          margin: '1.25rem 0',
+          background: 'linear-gradient(90deg, transparent, #38BDF8 30%, #10B981 70%, transparent)',
+          animation: isOff ? 'none' : 'stNfRuleExpand 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.46s both',
+          willChange: 'transform, opacity'
+        }} />
+
+        {/* Clean Editorial Conference Subtitle & Date */}
+        <div style={{
+          fontSize: 'clamp(0.86rem, 1.35vw, 1.05rem)',
+          fontWeight: '600',
+          color: '#E2E8F0',
+          letterSpacing: '0.18em',
           textTransform: 'uppercase',
-          boxShadow: '0 0 35px rgba(56, 189, 248, 0.45)',
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'center',
+          flexWrap: 'wrap',
           gap: '0.75rem',
-          backdropFilter: 'blur(10px)'
+          animation: isOff ? 'none' : 'stNfTextIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.52s both'
         }}>
-          <FaTv style={{ color: '#FDE047', fontSize: '1.15rem' }} />
-          <span>HỘI NGHỊ BÁO CÁO GIAO BAN CHUYÊN MÔN TOÀN VIỆN</span>
+          <span>HỘI NGHỊ BÁO CÁO GIAO BAN CHUYÊN MÔN</span>
           {date && (
-            <span style={{ color: '#FDE047', fontWeight: '900' }}>
-              • {formatVietnameseDate(date)}
-            </span>
+            <>
+              <span style={{ color: '#475569' }}>|</span>
+              <span style={{ color: '#7DD3FC', fontWeight: '700', letterSpacing: '0.08em' }}>
+                {formatVietnameseDate(date)}
+              </span>
+            </>
           )}
         </div>
 
-        {/* Live Pulse Indicator */}
+        {/* Quiet Metadata Line */}
         <div style={{
-          marginTop: '0.95rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          fontSize: '0.82rem',
-          color: '#34D399',
-          fontWeight: '800',
-          letterSpacing: '1px'
+          marginTop: '0.75rem',
+          fontSize: '0.74rem',
+          fontWeight: '600',
+          color: '#64748B',
+          letterSpacing: '0.16em',
+          textTransform: 'uppercase',
+          animation: isOff ? 'none' : 'stNfTextIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.60s both'
         }}>
-          <FaHeartbeat style={{ color: '#10B981', fontSize: '1rem', animation: 'subtleGlowPulse 1.2s ease-in-out infinite' }} />
-          <span>HỆ THỐNG TRÌNH CHIẾU GIAO BAN Y KHOA ĐÃ SẴN SÀNG</span>
+          {submittedCount}/12 KHOA PHÒNG ĐÃ TỔNG HỢP
         </div>
       </div>
 
-      {/* 6. Skip / Enter Fast Hint Button */}
+      {/* Ultra-slim 2px progress line at bottom edge */}
+      {!isOff && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: '2px',
+            backgroundColor: 'rgba(255, 255, 255, 0.06)',
+            zIndex: 15
+          }}
+        >
+          <div style={{
+            height: '100%',
+            width: '100%',
+            background: 'linear-gradient(90deg, #0284C7, #38BDF8, #10B981)',
+            transformOrigin: 'left center',
+            animation: 'stNfProgress 2.55s linear forwards',
+            willChange: 'transform'
+          }} />
+        </div>
+      )}
+
+      {/* Quiet Minimal Skip Hint */}
       <button
+        type="button"
+        className="st-nf-skip"
         onClick={handleSkip}
         style={{
           position: 'absolute',
-          bottom: '2rem',
-          right: '2.5rem',
+          bottom: '1.6rem',
+          right: '2rem',
           zIndex: 20,
-          backgroundColor: 'rgba(255, 255, 255, 0.12)',
-          border: '1.5px solid rgba(255, 255, 255, 0.28)',
-          color: '#FFFFFF',
-          padding: '0.5rem 1.15rem',
-          borderRadius: '25px',
-          fontSize: '0.82rem',
-          fontWeight: '800',
-          letterSpacing: '1px',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.55rem',
-          backdropFilter: 'blur(8px)',
-          transition: 'all 0.2s ease',
-          boxShadow: '0 4px 15px rgba(0,0,0,0.3)'
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = '#2563EB';
-          e.currentTarget.style.borderColor = '#60A5FA';
-          e.currentTarget.style.transform = 'scale(1.05)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.12)';
-          e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.28)';
-          e.currentTarget.style.transform = 'scale(1)';
+          background: 'transparent',
+          border: '1px solid rgba(255, 255, 255, 0.16)',
+          color: '#94A3B8',
+          padding: '0.4rem 0.9rem',
+          borderRadius: '6px',
+          fontSize: '0.74rem',
+          fontWeight: '600',
+          letterSpacing: '0.06em',
+          cursor: 'pointer'
         }}
       >
-        <span>Bỏ qua Intro (Phím Space / Click)</span>
-        <FaForward />
+        Bỏ qua (Space)
       </button>
-
     </div>
   );
 };

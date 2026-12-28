@@ -201,6 +201,76 @@ const ensureSchema = async (connOrPool) => {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
+    // 6. Granular Account Permissions Table
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS user_permissions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        account_source ENUM('core', 'system') NOT NULL,
+        account_id INT NOT NULL,
+        username VARCHAR(100) NOT NULL,
+        page_key VARCHAR(64) NOT NULL,
+        actions_json TEXT NOT NULL,
+        department_scope TEXT DEFAULT NULL,
+        updated_by VARCHAR(100) DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_account_page (account_source, account_id, page_key),
+        INDEX idx_username (username),
+        INDEX idx_page_key (page_key)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // 7. Overtime Reallocations (non-destructive C08-HD billing adjustments decoupled from 08:30 clinical lock)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS overtime_reallocations (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        report_id INT NOT NULL,
+        department_code VARCHAR(50) NOT NULL,
+        report_date DATE NOT NULL,
+        month_key CHAR(7) NOT NULL,
+        source_entry_index INT NOT NULL,
+        source_sub_index INT NOT NULL DEFAULT 0,
+        from_person_key VARCHAR(160) NOT NULL,
+        from_staff_name VARCHAR(255) NOT NULL,
+        from_certificate VARCHAR(100) DEFAULT NULL,
+        to_staff_id INT DEFAULT NULL,
+        to_person_key VARCHAR(160) NOT NULL,
+        to_staff_name VARCHAR(255) NOT NULL,
+        to_certificate VARCHAR(100) DEFAULT NULL,
+        original_start_time CHAR(5) NOT NULL,
+        original_end_time CHAR(5) NOT NULL,
+        transferred_start_time CHAR(5) NOT NULL,
+        transferred_end_time CHAR(5) NOT NULL,
+        transferred_hours DECIMAL(5,2) NOT NULL,
+        work_content VARCHAR(500) DEFAULT NULL,
+        reason VARCHAR(255) DEFAULT 'Điều tiết giờ vượt trần 20h/tháng',
+        created_by_username VARCHAR(100) NOT NULL,
+        created_by_name VARCHAR(150) DEFAULT NULL,
+        status ENUM('active', 'reverted') NOT NULL DEFAULT 'active',
+        reverted_at TIMESTAMP NULL DEFAULT NULL,
+        reverted_by VARCHAR(100) DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_ot_realloc_month_dept (month_key, department_code, status),
+        INDEX idx_ot_realloc_report (report_id, status),
+        INDEX idx_ot_realloc_from (from_person_key, month_key, status),
+        INDEX idx_ot_realloc_to (to_person_key, month_key, status),
+        CONSTRAINT fk_ot_realloc_report FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // 8. Monthly Overtime Payroll Locks (single monthly lock controlled by Admin)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS overtime_month_locks (
+        month_key CHAR(7) PRIMARY KEY,
+        is_locked TINYINT(1) NOT NULL DEFAULT 1,
+        locked_by VARCHAR(150) DEFAULT NULL,
+        locked_at TIMESTAMP NULL DEFAULT NULL,
+        unlocked_by VARCHAR(150) DEFAULT NULL,
+        unlocked_at TIMESTAMP NULL DEFAULT NULL,
+        note VARCHAR(255) DEFAULT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
     schemaInitialized = true;
 
   } finally {

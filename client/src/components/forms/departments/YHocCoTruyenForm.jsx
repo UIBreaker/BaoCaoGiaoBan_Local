@@ -13,7 +13,7 @@ const YHocCoTruyenForm = ({ formData, setFormData }) => {
       const moi = Number(updated.benhMoi) || 0;
       const xuat = Number(updated.xuat) || 0;
       if (updated.benhCu !== '' || updated.benhMoi !== '' || updated.xuat !== '') {
-        updated.hienCon = (cu + moi - xuat).toString();
+        updated.hienCon = Math.max(0, cu + moi - xuat).toString();
       }
     }
     setFormData({ ...formData, noiTru: updated });

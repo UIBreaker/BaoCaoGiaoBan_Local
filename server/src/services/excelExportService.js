@@ -1,4 +1,5 @@
 const ExcelJS = require('exceljs');
+const { normalizeOvertimeEntry, formatDateVN, roundHours } = require('../utils/overtimeUtils');
 
 const DEPARTMENT_ORDER = [
   'lck',
@@ -547,15 +548,21 @@ const generateHospitalExcelReport = async (date, deptUsers = [], detailedReports
 
     // 1. Dòng Nhân sự tăng cường (nếu có)
     if (r.overtime_staff && Array.isArray(r.overtime_staff) && r.overtime_staff.length > 0) {
-      r.overtime_staff.forEach((ot) => {
+      r.overtime_staff.forEach((rawOt) => {
+        const ot = normalizeOvertimeEntry(rawOt, {
+          reportDate: dateStr,
+          defaultDepartmentCode: dept.departmentCode,
+          defaultDepartmentName: dept.departmentName
+        });
+        if (!ot) return;
         const otRow = ws2.addRow([
           '',
-          dept.departmentName,
+          ot.departmentName || dept.departmentName,
           'Nhân sự tăng cường',
           ot.staffName || 'Nhân viên',
           ot.time || '—',
-          'Khung giờ',
-          ot.notes || 'Trực tăng cường'
+          ot.hours !== null ? `${ot.hours} giờ` : 'Khung giờ',
+          ot.workContent || 'Trực tăng cường'
         ]);
         otRow.height = 20;
         otRow.eachCell(c => { c.font = { name: 'Arial', size: 9 }; c.border = thinBorder; });
@@ -1045,6 +1052,112 @@ const generateHospitalExcelReport = async (date, deptUsers = [], detailedReports
     { width: 32 },  // Chẩn đoán / Tình trạng diễn biến
     { width: 32 },  // Xử trí
     { width: 32 }   // Diễn biến / Kết quả / Hướng tiếp theo
+  ];
+
+  // =========================================================================
+  // SHEET 4: DANH SÁCH NHÂN SỰ TRỰC THÊM GIỜ / TĂNG CƯỜNG (7 CỘT CHUẨN)
+  // =========================================================================
+  const ws4 = workbook.addWorksheet('4. Trực Thêm Giờ', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1 }
+  });
+
+  ws4.mergeCells('A1:G1');
+  ws4.getCell('A1').value = `BẢNG THEO DÕI NHÂN SỰ TRỰC THÊM GIỜ / TĂNG CƯỜNG — NGÀY ${formatDateVN(dateStr)}`;
+  ws4.getCell('A1').font = { name: 'Arial', size: 12, bold: true, color: { argb: 'FF0F2C59' } };
+  ws4.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+  ws4.getRow(1).height = 26;
+
+  ws4.mergeCells('A3:A4');
+  ws4.mergeCells('B3:B4');
+  ws4.mergeCells('C3:C4');
+  ws4.mergeCells('D3:D4');
+  ws4.mergeCells('E3:G3');
+  ws4.getCell('A3').value = 'Họ và tên';
+  ws4.getCell('B3').value = 'Đơn vị\n(Khoa)';
+  ws4.getCell('C3').value = 'Ngày tháng';
+  ws4.getCell('D3').value = 'Nội dung công việc';
+  ws4.getCell('E3').value = 'Thời gian làm thêm';
+  ws4.getCell('E4').value = 'Từ giờ';
+  ws4.getCell('F4').value = 'Đến giờ';
+  ws4.getCell('G4').value = 'Tổng số\ngiờ';
+
+  [3, 4].forEach((rIdx) => {
+    const row = ws4.getRow(rIdx);
+    row.height = 24;
+    for (let col = 1; col <= 7; col++) {
+      const cell = row.getCell(col);
+      cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0F2C59' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: col >= 5 ? 'FFFEF3C7' : 'FFF1F5F9' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      cell.border = headerBorder;
+    }
+  });
+
+  let otRowCount = 0;
+  let otTotalHours = 0;
+  orderedDepartments.forEach((dept) => {
+    const rawList = dept.report?.overtime_staff;
+    if (!Array.isArray(rawList) || rawList.length === 0) return;
+    rawList.forEach((rawOt) => {
+      const ot = normalizeOvertimeEntry(rawOt, {
+        reportDate: dateStr,
+        defaultDepartmentCode: dept.departmentCode,
+        defaultDepartmentName: dept.departmentName
+      });
+      if (!ot || !ot.staffName) return;
+      otRowCount++;
+      if (ot.hours !== null) otTotalHours = roundHours(otTotalHours + ot.hours);
+      const row = ws4.addRow([
+        ot.staffName,
+        ot.departmentName || dept.departmentName,
+        formatDateVN(ot.date || dateStr),
+        ot.workContent || '—',
+        ot.startTime || '—',
+        ot.endTime || '—',
+        ot.hours !== null ? ot.hours : (ot.time || '—')
+      ]);
+      row.height = 22;
+      row.eachCell((cell, colNum) => {
+        cell.font = { name: 'Arial', size: 9.5, bold: colNum === 1 || colNum === 7 };
+        cell.border = thinBorder;
+        cell.alignment = {
+          vertical: 'middle',
+          horizontal: (colNum === 3 || colNum >= 5) ? 'center' : 'left',
+          wrapText: true
+        };
+      });
+    });
+  });
+
+  if (otRowCount === 0) {
+    const emptyRow = ws4.addRow(['Không có nhân sự trực thêm giờ / tăng cường trong ngày.', '', '', '', '', '', '']);
+    ws4.mergeCells(`A${emptyRow.number}:G${emptyRow.number}`);
+    emptyRow.height = 22;
+    emptyRow.getCell(1).font = { name: 'Arial', size: 9.5, italic: true, color: { argb: 'FF64748B' } };
+    emptyRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    for (let col = 1; col <= 7; col++) emptyRow.getCell(col).border = thinBorder;
+  } else {
+    const totalRow = ws4.addRow(['TỔNG CỘNG', '', '', '', '', '', otTotalHours]);
+    ws4.mergeCells(`A${totalRow.number}:F${totalRow.number}`);
+    totalRow.height = 24;
+    for (let col = 1; col <= 7; col++) {
+      const cell = totalRow.getCell(col);
+      cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0F2C59' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+      cell.border = headerBorder;
+      cell.alignment = { vertical: 'middle', horizontal: col === 7 ? 'center' : 'right' };
+    }
+  }
+
+  ws4.columns = [
+    { width: 28 },  // Họ và tên
+    { width: 26 },  // Đơn vị (Khoa)
+    { width: 14 },  // Ngày tháng
+    { width: 38 },  // Nội dung công việc
+    { width: 12 },  // Từ giờ
+    { width: 12 },  // Đến giờ
+    { width: 14 }   // Tổng số giờ
   ];
 
   return workbook;

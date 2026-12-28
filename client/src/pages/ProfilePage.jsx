@@ -2,9 +2,7 @@ import React, { useState, useEffect, useRef, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../contexts/AuthContext';
 import {
-  FaUser,
   FaUserMd,
-  FaUserNurse,
   FaHospital,
   FaIdCard,
   FaPhone,
@@ -13,60 +11,49 @@ import {
   FaLock,
   FaKey,
   FaSave,
-  FaArrowLeft,
   FaCamera,
   FaCheckCircle,
   FaExclamationTriangle,
   FaChartLine,
-  FaFileAlt,
-  FaEye,
-  FaEdit,
   FaShieldAlt,
-  FaClock,
   FaCalendarAlt,
-  FaSignOutAlt,
   FaTimes,
-  FaSync,
   FaEraser,
   FaCloudUploadAlt,
-  FaCheck,
-  FaLaptopMedical,
-  FaAward,
-  FaStethoscope,
-  FaAmbulance,
-  FaProcedures
+  FaProcedures,
+  FaEye,
+  FaEyeSlash,
+  FaBriefcaseMedical,
+  FaArrowRight,
+  FaTrashAlt
 } from 'react-icons/fa';
 import profileService from '../services/profileService';
 import authService from '../services/authService';
 import { uploadSingleMedicalImage } from '../services/uploadService';
 import { compressImageFile } from '../utils/imageUtils';
+import { yesterdayInVietnam } from '../utils/vietnamDate';
 import MedicalLoader from '../components/common/MedicalLoader';
+import AccountHeader from '../components/common/AccountHeader';
+import Footer from '../components/common/Footer';
+import UserAvatar, { AVATAR_PRESETS } from '../components/common/UserAvatar';
+import './profilePage.css';
 
-// 8 Medical Avatar Presets (SVG/Emoji representations that cost 0 DB space)
-const AVATAR_PRESETS = [
-  { id: 'preset_doc_m', label: 'Bác Sĩ Nam', icon: '👨‍⚕️', bg: '#DBEAFE', color: '#1D4ED8' },
-  { id: 'preset_doc_f', label: 'Bác Sĩ Nữ', icon: '👩‍⚕️', bg: '#FCE7F3', color: '#BE185D' },
-  { id: 'preset_nurse_m', label: 'Điều Dưỡng Nam', icon: '🧑‍⚕️', bg: '#DCFCE7', color: '#15803D' },
-  { id: 'preset_nurse_f', label: 'Điều Dưỡng Nữ', icon: '👩‍⚕️', bg: '#FEF3C7', color: '#B45309' },
-  { id: 'preset_surgeon', label: 'Phẫu Thuật Viên', icon: '😷', bg: '#EDE9FE', color: '#6D28D9' },
-  { id: 'preset_admin', label: 'Ban Quản Trị', icon: '🏛️', bg: '#F1F5F9', color: '#0F2C59' },
-  { id: 'preset_tech', label: 'Kỹ Thuật Viên', icon: '🔬', bg: '#E0F2FE', color: '#0369A1' },
-  { id: 'preset_hospital', label: 'Logo Bệnh Viện', icon: '🏥', bg: '#EFF6FF', color: '#2563EB' }
-];
+const ROLE_BADGE_LABELS = {
+  admin: 'Quản trị hệ thống',
+  department: 'Tài khoản khoa phòng',
+  staff: 'Cán bộ nhân viên'
+};
 
 const ProfilePage = () => {
-  const { user, updateCurrentUser, logout } = useContext(AuthContext);
+  const { user, updateCurrentUser } = useContext(AuthContext);
   const navigate = useNavigate();
 
-  // Active Tab: 'info' | 'stats' | 'signature' | 'security'
   const [activeTab, setActiveTab] = useState('info');
-
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Profile Form State
   const [profileData, setProfileData] = useState({
     full_name: '',
     phone: '',
@@ -78,28 +65,28 @@ const ProfilePage = () => {
     signature_url: ''
   });
 
-  // Operational Stats & Accessible Forms
   const [stats, setStats] = useState(null);
-  const [accessibleForms, setAccessibleForms] = useState([]);
+  const [grantedPages, setGrantedPages] = useState([]);
 
-  // Change Password Form State
   const [passwordData, setPasswordData] = useState({
     currentPassword: '',
     newPassword: '',
     confirmPassword: ''
   });
+  const [showPw, setShowPw] = useState({ current: false, next: false, confirm: false });
   const [changingPassword, setChangingPassword] = useState(false);
 
-  // Avatar Modal
   const [showAvatarModal, setShowAvatarModal] = useState(false);
-  const [customAvatarUrl, setCustomAvatarUrl] = useState('');
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
-  // Signature Pad State
   const canvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
 
-  // Fetch complete profile on mount
+  const flashSuccess = (msg, duration = 4000) => {
+    setSuccessMsg(msg);
+    window.setTimeout(() => setSuccessMsg(prev => (prev === msg ? '' : prev)), duration);
+  };
+
   const loadProfile = async () => {
     setLoading(true);
     setErrorMsg('');
@@ -117,11 +104,8 @@ const ProfilePage = () => {
           avatar_url: p.avatar_url || '',
           signature_url: p.signature_url || ''
         });
-        setCustomAvatarUrl(p.avatar_url || '');
         setStats(res.data.stats || null);
-        setAccessibleForms(res.data.accessibleForms || []);
-        
-        // Sync context
+        setGrantedPages(res.data.grantedPages || []);
         updateCurrentUser(p);
       }
     } catch (err) {
@@ -136,13 +120,13 @@ const ProfilePage = () => {
     loadProfile();
   }, []);
 
-  // Initialize signature canvas when switching to 'signature' tab
   useEffect(() => {
     if (activeTab === 'signature' && canvasRef.current) {
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
       ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = '#0F2C59';
 
       if (profileData.signature_url && profileData.signature_url.startsWith('data:image')) {
@@ -156,19 +140,16 @@ const ProfilePage = () => {
     }
   }, [activeTab, profileData.signature_url]);
 
-  // Handle saving general profile
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setSaving(true);
     setSuccessMsg('');
     setErrorMsg('');
-
     try {
       const res = await profileService.updateProfile(profileData);
       if (res && res.success) {
-        setSuccessMsg('✓ Đã lưu thông tin hồ sơ chuyên môn thành công!');
         updateCurrentUser(profileData);
-        setTimeout(() => setSuccessMsg(''), 4000);
+        flashSuccess('Đã lưu thông tin hồ sơ chuyên môn thành công.');
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.error || 'Lỗi khi cập nhật thông tin.');
@@ -177,7 +158,6 @@ const ProfilePage = () => {
     }
   };
 
-  // Handle avatar upload / URL selection
   const handleSelectPresetAvatar = async (presetId) => {
     try {
       setUploadingAvatar(true);
@@ -186,30 +166,10 @@ const ProfilePage = () => {
         setProfileData(prev => ({ ...prev, avatar_url: presetId }));
         updateCurrentUser({ avatar_url: presetId });
         setShowAvatarModal(false);
-        setSuccessMsg('✓ Đã cập nhật ảnh đại diện!');
-        setTimeout(() => setSuccessMsg(''), 3000);
+        flashSuccess(presetId ? 'Đã cập nhật ảnh đại diện.' : 'Đã đặt lại ảnh đại diện mặc định.');
       }
     } catch (err) {
-      alert('Không thể lưu ảnh đại diện: ' + (err.response?.data?.error || err.message));
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
-
-  const handleApplyCustomAvatarUrl = async () => {
-    if (!customAvatarUrl.trim()) return;
-    try {
-      setUploadingAvatar(true);
-      const res = await profileService.updateAvatar(customAvatarUrl.trim());
-      if (res && res.success) {
-        setProfileData(prev => ({ ...prev, avatar_url: customAvatarUrl.trim() }));
-        updateCurrentUser({ avatar_url: customAvatarUrl.trim() });
-        setShowAvatarModal(false);
-        setSuccessMsg('✓ Đã cập nhật đường dẫn ảnh đại diện!');
-        setTimeout(() => setSuccessMsg(''), 3000);
-      }
-    } catch (err) {
-      alert('Lỗi lưu URL ảnh: ' + (err.response?.data?.error || err.message));
+      setErrorMsg('Không thể lưu ảnh đại diện: ' + (err.response?.data?.error || err.message));
     } finally {
       setUploadingAvatar(false);
     }
@@ -218,59 +178,59 @@ const ProfilePage = () => {
   const handleFileUploadAvatar = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     setUploadingAvatar(true);
     try {
-      // 1. Nén ảnh đại diện về kích thước vuông chuẩn 280x280px (< 25KB)
       const compressedAvatarDataUrl = await compressImageFile(file, {
         maxWidth: 280,
         maxHeight: 280,
-        quality: 0.8,
+        quality: 0.82,
         mimeType: 'image/jpeg'
       });
 
-      // 2. Thử tải lên Cloud hoặc dùng dữ liệu nén
       let avatarFinalUrl = compressedAvatarDataUrl;
       try {
         const uploaded = await uploadSingleMedicalImage(file);
         if (uploaded && uploaded.url && uploaded.isCloud) {
           avatarFinalUrl = uploaded.url;
         }
-      } catch (uploadErr) {
-        console.warn('Dùng ảnh nén trực tiếp:', uploadErr);
+      } catch {
+        // Fallback to local compressed data URL (CSP-safe)
       }
 
       const res = await profileService.updateAvatar(avatarFinalUrl);
       if (res && res.success) {
         setProfileData(prev => ({ ...prev, avatar_url: avatarFinalUrl }));
-        setCustomAvatarUrl(avatarFinalUrl);
         updateCurrentUser({ avatar_url: avatarFinalUrl });
         setShowAvatarModal(false);
-        setSuccessMsg('✓ Đã cập nhật ảnh đại diện thành công!');
-        setTimeout(() => setSuccessMsg(''), 3000);
+        flashSuccess('Đã cập nhật ảnh đại diện thành công.');
       }
     } catch (err) {
-      alert('Lỗi tải ảnh: ' + (err.response?.data?.error || err.message));
+      setErrorMsg('Lỗi tải ảnh: ' + (err.response?.data?.error || err.message));
     } finally {
       setUploadingAvatar(false);
     }
   };
 
-  // Signature Pad Handlers
+  // Signature Pad Handlers (supports HiDPI scaling cleanly)
   const getCoordinates = (e) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
     const clientX = e.touches ? e.touches[0].clientX : e.clientX;
     const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: clientX - rect.left, y: clientY - rect.top };
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY
+    };
   };
 
   const startDrawing = (e) => {
     setIsDrawing(true);
     const { x, y } = getCoordinates(e);
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) return;
     ctx.beginPath();
     ctx.moveTo(x, y);
   };
@@ -278,29 +238,26 @@ const ProfilePage = () => {
   const draw = (e) => {
     if (!isDrawing) return;
     const { x, y } = getCoordinates(e);
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) return;
     ctx.lineTo(x, y);
     ctx.stroke();
   };
 
   const stopDrawing = () => {
-    if (!isDrawing) return;
-    setIsDrawing(false);
+    if (isDrawing) setIsDrawing(false);
   };
 
   const handleClearSignature = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
   };
 
   const handleSaveSignature = async () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dataUrl = canvas.toDataURL('image/png');
-
     setSaving(true);
     setErrorMsg('');
     try {
@@ -308,8 +265,7 @@ const ProfilePage = () => {
       if (res && res.success) {
         setProfileData(prev => ({ ...prev, signature_url: dataUrl }));
         updateCurrentUser({ signature_url: dataUrl });
-        setSuccessMsg('✓ Đã lưu chữ ký điện tử mẫu thành công!');
-        setTimeout(() => setSuccessMsg(''), 4000);
+        flashSuccess('Đã lưu chữ ký điện tử mẫu thành công.');
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.error || 'Lỗi khi lưu chữ ký.');
@@ -318,7 +274,6 @@ const ProfilePage = () => {
     }
   };
 
-  // Change Password Handler
   const handleChangePassword = async (e) => {
     e.preventDefault();
     if (passwordData.newPassword !== passwordData.confirmPassword) {
@@ -342,9 +297,8 @@ const ProfilePage = () => {
 
       if (res && res.success) {
         if (res.data?.token) localStorage.setItem('token', res.data.token);
-        setSuccessMsg('✓ Đổi mật khẩu thành công! Mật khẩu mới đã được áp dụng.');
+        flashSuccess('Đổi mật khẩu thành công! Mật khẩu mới đã được áp dụng.', 5000);
         setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
-        setTimeout(() => setSuccessMsg(''), 5000);
       }
     } catch (err) {
       setErrorMsg(err.response?.data?.error || 'Lỗi khi đổi mật khẩu.');
@@ -353,66 +307,9 @@ const ProfilePage = () => {
     }
   };
 
-  // Render Avatar
-  const renderAvatarPreview = (avatarUrl, size = 90) => {
-    if (!avatarUrl) {
-      return (
-        <div style={{
-          width: `${size}px`,
-          height: `${size}px`,
-          borderRadius: '50%',
-          backgroundColor: '#EFF6FF',
-          color: '#2563EB',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: `${size * 0.45}px`,
-          boxShadow: '0 4px 14px rgba(37, 99, 235, 0.15)',
-          border: '3px solid #BFDBFE'
-        }}>
-          {user?.role === 'admin' ? <FaShieldAlt /> : <FaUserMd />}
-        </div>
-      );
-    }
-
-    const preset = AVATAR_PRESETS.find(p => p.id === avatarUrl);
-    if (preset) {
-      return (
-        <div style={{
-          width: `${size}px`,
-          height: `${size}px`,
-          borderRadius: '50%',
-          backgroundColor: preset.bg,
-          color: preset.color,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: `${size * 0.48}px`,
-          boxShadow: '0 4px 14px rgba(0,0,0,0.1)',
-          border: `3px solid ${preset.color}44`
-        }}>
-          {preset.icon}
-        </div>
-      );
-    }
-
-    return (
-      <img
-        src={avatarUrl}
-        alt="Avatar"
-        style={{
-          width: `${size}px`,
-          height: `${size}px`,
-          borderRadius: '50%',
-          objectFit: 'cover',
-          border: '3px solid #2563EB',
-          boxShadow: '0 6px 18px rgba(37, 99, 235, 0.2)'
-        }}
-        onError={(e) => {
-          e.target.style.display = 'none';
-        }}
-      />
-    );
+  const resolvePageTarget = (route) => {
+    if (route === '/presentation') return `/presentation/${yesterdayInVietnam()}`;
+    return route;
   };
 
   if (loading) {
@@ -425,326 +322,163 @@ const ProfilePage = () => {
     );
   }
 
+  const displayName = profileData.full_name || user?.username;
+  const roleLabel = ROLE_BADGE_LABELS[user?.role] || 'Nhân sự y tế';
+
   return (
-    <div style={{
-      minHeight: '100vh',
-      backgroundColor: '#F8FAFC',
-      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-      paddingBottom: '4rem'
-    }}>
-      
-      {/* Top Header Navigation */}
-      <header style={{
-        backgroundColor: '#0F2C59',
-        color: '#FFFFFF',
-        padding: '0.85rem 2rem',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        boxShadow: '0 4px 20px rgba(15, 44, 89, 0.2)',
-        position: 'sticky',
-        top: 0,
-        zIndex: 100
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.15)',
-              border: '1px solid rgba(255, 255, 255, 0.25)',
-              color: '#FFFFFF',
-              borderRadius: '9px',
-              padding: '0.45rem 0.85rem',
-              cursor: 'pointer',
-              fontWeight: '700',
-              fontSize: '0.84rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <FaArrowLeft /> Quay lại
-          </button>
+    <div className="prof-shell">
+      <AccountHeader
+        title="HỒ SƠ CÁ NHÂN & CHUYÊN MÔN"
+        subtitle="TTYT Khu Vực Bình Long • Sở Y Tế Đồng Nai"
+        activePage="profile"
+        showBack={true}
+      />
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              backgroundColor: '#FFFFFF',
-              padding: '3px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <img src="/logo.png" alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-            </div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '900', letterSpacing: '0.3px' }}>
-                HỒ SƠ CÁ NHÂN & CHUYÊN MÔN
-              </h1>
-              <div style={{ fontSize: '0.72rem', color: '#93C5FD' }}>
-                TTYT KHU VỰC BÌNH LONG • SỞ Y TẾ ĐỒNG NAI
-              </div>
-            </div>
+      <main className="prof-main">
+        {/* 1. REWORKED EXECUTIVE HERO IDENTITY CARD */}
+        <section className="prof-hero">
+          <div className="prof-hero-cover">
+            <span className="prof-cover-badge">
+              <FaShieldAlt /> {roleLabel}
+            </span>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={logout}
-          style={{
-            backgroundColor: '#EF4444',
-            color: '#FFFFFF',
-            border: 'none',
-            borderRadius: '8px',
-            padding: '0.45rem 0.9rem',
-            fontWeight: '800',
-            fontSize: '0.82rem',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem'
-          }}
-        >
-          <FaSignOutAlt /> Đăng xuất
-        </button>
-      </header>
-
-      {/* Main Content Container */}
-      <main style={{ maxWidth: '1100px', margin: '1.75rem auto 0', padding: '0 1rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-
-        {/* 1. HERO IDENTITY CARD */}
-        <div style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '24px',
-          border: '1.5px solid #E2E8F0',
-          boxShadow: '0 10px 30px rgba(15, 44, 89, 0.06)',
-          padding: '2rem 2.2rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1.5rem',
-          position: 'relative',
-          overflow: 'hidden'
-        }}>
-          <div style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            height: '6px',
-            background: 'linear-gradient(90deg, #2563EB 0%, #10B981 50%, #7C3AED 100%)'
-          }} />
-
-          {/* Left: Avatar + Identity */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', cursor: 'pointer' }} onClick={() => setShowAvatarModal(true)} title="Nhấp để đổi ảnh đại diện">
-              {renderAvatarPreview(profileData.avatar_url, 95)}
-              <div style={{
-                position: 'absolute',
-                bottom: '2px',
-                right: '2px',
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                backgroundColor: '#2563EB',
-                color: '#FFFFFF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.75rem',
-                border: '2px solid #FFFFFF',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.2)'
-              }}>
-                <FaCamera />
-              </div>
-            </div>
-
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
-                <h2 style={{ margin: 0, fontSize: '1.55rem', fontWeight: '900', color: '#0F2C59' }}>
-                  {profileData.full_name || user?.username}
-                </h2>
-                <span style={{
-                  backgroundColor: '#EFF6FF',
-                  color: '#1E40AF',
-                  padding: '0.25rem 0.75rem',
-                  borderRadius: '20px',
-                  fontWeight: '800',
-                  fontSize: '0.76rem',
-                  border: '1px solid #BFDBFE'
-                }}>
-                  @{user?.username}
+          <div className="prof-hero-body">
+            <div className="prof-hero-identity">
+              <button
+                type="button"
+                className="prof-avatar-trigger"
+                onClick={() => setShowAvatarModal(true)}
+                title="Nhấp để đổi ảnh đại diện"
+                aria-label="Đổi ảnh đại diện"
+              >
+                <UserAvatar
+                  avatarUrl={profileData.avatar_url}
+                  name={displayName}
+                  role={user?.role}
+                  size={96}
+                  ring={true}
+                />
+                <span className="prof-avatar-cam" aria-hidden="true">
+                  <FaCamera />
                 </span>
-                <span style={{
-                  backgroundColor: '#DCFCE7',
-                  color: '#15803D',
-                  padding: '0.25rem 0.75rem',
-                  borderRadius: '20px',
-                  fontWeight: '800',
-                  fontSize: '0.76rem'
-                }}>
-                  🟢 Đang hoạt động
-                </span>
-              </div>
+              </button>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: '#475569', fontSize: '0.88rem', fontWeight: '600', flexWrap: 'wrap' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#0F2C59', fontWeight: '700' }}>
-                  <FaHospital style={{ color: '#2563EB' }} /> {user?.departmentName || 'Trung Tâm Y Tế'}
-                </span>
-                {profileData.position && (
-                  <span>• Chức vụ: <strong style={{ color: '#1D4ED8' }}>{profileData.position}</strong></span>
-                )}
-                {profileData.certificate && (
-                  <span style={{ backgroundColor: '#FEF3C7', color: '#92400E', padding: '0.15rem 0.6rem', borderRadius: '6px', fontSize: '0.78rem', fontWeight: '800' }}>
-                    CCHN: {profileData.certificate}
+              <div className="prof-identity-copy">
+                <div className="prof-name-row">
+                  <h2>{displayName}</h2>
+                  <span className="prof-pill handle">@{user?.username}</span>
+                  <span className="prof-pill active">Đang hoạt động</span>
+                </div>
+
+                <div className="prof-meta-row">
+                  <span className="prof-meta-item" style={{ color: '#0F2C59', fontWeight: 750 }}>
+                    <FaHospital style={{ color: '#2563EB' }} />
+                    {user?.departmentName || 'Trung Tâm Y Tế Khu Vực Bình Long'}
                   </span>
-                )}
+                  {profileData.position && (
+                    <span className="prof-meta-item">
+                      <FaBriefcaseMedical style={{ color: '#0284C7' }} />
+                      {profileData.position}
+                    </span>
+                  )}
+                  {profileData.certificate && (
+                    <span className="prof-pill cert">CCHN: {profileData.certificate}</span>
+                  )}
+                </div>
               </div>
+            </div>
+
+            <div className="prof-hero-actions">
+              <button
+                type="button"
+                className="prof-btn"
+                onClick={() => setShowAvatarModal(true)}
+              >
+                <FaCamera /> Đổi ảnh đại diện
+              </button>
             </div>
           </div>
 
-          {/* Right: Quick Action */}
-          <button
-            type="button"
-            onClick={() => setShowAvatarModal(true)}
-            style={{
-              backgroundColor: '#F1F5F9',
-              color: '#1E40AF',
-              border: '1.5px solid #BFDBFE',
-              borderRadius: '12px',
-              padding: '0.65rem 1.15rem',
-              fontWeight: '800',
-              fontSize: '0.84rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              transition: 'all 0.15s ease'
-            }}
-          >
-            <FaCamera /> Đổi Ảnh Đại Diện
-          </button>
-        </div>
+          {/* Integrated KPI Strip */}
+          <div className="prof-mini-stats">
+            <div className="prof-mini-stat">
+              <span className="prof-mini-icon blue"><FaCalendarAlt /></span>
+              <div>
+                <strong>{stats?.totalReports || 0}</strong>
+                <span>Báo cáo giao ban của đơn vị</span>
+              </div>
+            </div>
+            <div className="prof-mini-stat">
+              <span className="prof-mini-icon amber"><FaProcedures /></span>
+              <div>
+                <strong>{stats?.totalCases || 0}</strong>
+                <span>Ca bệnh giao ban ghi nhận</span>
+              </div>
+            </div>
+            <div className="prof-mini-stat">
+              <span className="prof-mini-icon violet"><FaShieldAlt /></span>
+              <div>
+                <strong>{stats?.totalPagesAccessible || grantedPages.length || 0}</strong>
+                <span>Phân hệ được cấp quyền</span>
+              </div>
+            </div>
+          </div>
+        </section>
 
-        {/* Success / Error Alerts */}
+        {/* Feedback Banners */}
         {successMsg && (
-          <div style={{
-            backgroundColor: '#DCFCE7',
-            color: '#15803D',
-            border: '1.5px solid #86EFAC',
-            borderRadius: '14px',
-            padding: '0.85rem 1.25rem',
-            fontSize: '0.9rem',
-            fontWeight: '800',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem'
-          }}>
+          <div className="prof-alert success" role="status">
             <FaCheckCircle /> {successMsg}
           </div>
         )}
-
         {errorMsg && (
-          <div style={{
-            backgroundColor: '#FEF2F2',
-            color: '#DC2626',
-            border: '1.5px solid #FECACA',
-            borderRadius: '14px',
-            padding: '0.85rem 1.25rem',
-            fontSize: '0.9rem',
-            fontWeight: '800',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem'
-          }}>
+          <div className="prof-alert error" role="alert">
             <FaExclamationTriangle /> {errorMsg}
           </div>
         )}
 
-        {/* 2. 4 PROFESSIONAL TABS HEADER */}
-        <div style={{
-          display: 'flex',
-          backgroundColor: '#FFFFFF',
-          borderRadius: '16px',
-          padding: '6px',
-          border: '1.5px solid #E2E8F0',
-          gap: '6px',
-          boxShadow: '0 4px 14px rgba(15, 44, 89, 0.03)',
-          flexWrap: 'wrap'
-        }}>
+        {/* 2. SEGMENTED NAVIGATION TABS */}
+        <nav className="prof-tabs" aria-label="Danh mục hồ sơ">
           {[
-            { key: 'info', label: 'Hồ Sơ Chuyên Môn', icon: FaUserMd },
-            { key: 'stats', label: `Thống Kê & Biểu Mẫu (${accessibleForms.length})`, icon: FaChartLine },
-            { key: 'signature', label: 'Chữ Ký Điện Tử Mẫu', icon: FaSignature },
-            { key: 'security', label: 'Bảo Mật & Mật Khẩu', icon: FaLock }
-          ].map(tab => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.key;
+            { key: 'info', label: 'Hồ Sơ Chuyên Môn', Icon: FaUserMd },
+            { key: 'stats', label: 'Quyền Truy Cập', count: grantedPages.length, Icon: FaChartLine },
+            { key: 'signature', label: 'Chữ Ký Điện Tử', Icon: FaSignature },
+            { key: 'security', label: 'Bảo Mật & Mật Khẩu', Icon: FaLock }
+          ].map(({ key, label, count, Icon }) => {
+            const isActive = activeTab === key;
             return (
               <button
-                key={tab.key}
+                key={key}
                 type="button"
-                onClick={() => setActiveTab(tab.key)}
-                style={{
-                  flex: 1,
-                  minWidth: '180px',
-                  backgroundColor: isActive ? '#0F2C59' : 'transparent',
-                  color: isActive ? '#FFFFFF' : '#475569',
-                  border: 'none',
-                  borderRadius: '12px',
-                  padding: '0.75rem 1.1rem',
-                  fontWeight: '800',
-                  fontSize: '0.88rem',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.5rem',
-                  boxShadow: isActive ? '0 4px 14px rgba(15, 44, 89, 0.25)' : 'none',
-                  transition: 'all 0.15s ease'
-                }}
+                className={`prof-tab-btn${isActive ? ' is-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setActiveTab(key)}
               >
-                <Icon style={{ color: isActive ? '#38BDF8' : '#64748B', fontSize: '1rem' }} />
-                {tab.label}
+                <Icon />
+                <span>{label}</span>
+                {typeof count === 'number' && <span className="prof-tab-count">{count}</span>}
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        {/* ========================================================= */}
-        {/* TAB 1: HỒ SƠ CHUYÊN MÔN & THÔNG TIN ĐỊNH DANH             */}
-        {/* ========================================================= */}
+        {/* Active Profile Tab Stage with Smooth Cascade */}
+        <div key={activeTab} className="tab-stage-enter">
+        {/* TAB 1: HỒ SƠ CHUYÊN MÔN */}
         {activeTab === 'info' && (
-          <form onSubmit={handleSaveProfile} style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '24px',
-            border: '1.5px solid #E2E8F0',
-            padding: '2rem 2.2rem',
-            boxShadow: '0 6px 24px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.5rem'
-          }}>
-            <div style={{ borderBottom: '1.5px solid #F1F5F9', paddingBottom: '0.85rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '900', color: '#0F2C59' }}>
-                Thông Tin Định Danh & Hồ Sơ Y Tế
-              </h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: '#64748B' }}>
-                Thông tin này sẽ được tự động trích xuất vào các báo cáo ca trực và phiếu giao ban của trung tâm.
-              </p>
+          <form onSubmit={handleSaveProfile} className="prof-card">
+            <div className="prof-card-head">
+              <div>
+                <h3>Thông Tin Định Danh & Chuyên Môn</h3>
+                <p>Thông tin cá nhân giúp đồng bộ họ tên, chức danh và liên hệ trên các báo cáo ca trực của đơn vị.</p>
+              </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem' }}>
-              
-              {/* Họ và tên */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Họ và tên đầy đủ: <span style={{ color: '#DC2626' }}>*</span>
+            <div className="prof-form-grid">
+              <div className="prof-field">
+                <label>
+                  <FaUserMd /> Họ và tên đầy đủ <span style={{ color: '#DC2626' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -752,680 +486,345 @@ const ProfilePage = () => {
                   value={profileData.full_name}
                   onChange={(e) => setProfileData(prev => ({ ...prev, full_name: e.target.value }))}
                   placeholder="Ví dụ: BS.CKI Nguyễn Văn A"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    fontWeight: '700',
-                    color: '#0F2C59',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
                 />
               </div>
 
-              {/* Chức vụ / Vị trí chuyên môn */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Chức vụ / Vị trí chuyên môn:
-                </label>
+              <div className="prof-field">
+                <label><FaBriefcaseMedical /> Chức vụ / Vị trí chuyên môn</label>
                 <input
                   type="text"
                   value={profileData.position}
                   onChange={(e) => setProfileData(prev => ({ ...prev, position: e.target.value }))}
-                  placeholder="Ví dụ: Bác sĩ điều trị / Điều dưỡng trưởng / KTV"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    color: '#0F2C59',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
+                  placeholder="Ví dụ: Bác sĩ điều trị / Điều dưỡng trưởng"
                 />
               </div>
 
-              {/* Số Chứng chỉ hành nghề (CCHN) */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Số Chứng chỉ hành nghề (CCHN):
-                </label>
+              <div className="prof-field">
+                <label><FaIdCard /> Số Chứng chỉ hành nghề (CCHN)</label>
                 <input
                   type="text"
                   value={profileData.certificate}
                   onChange={(e) => setProfileData(prev => ({ ...prev, certificate: e.target.value }))}
                   placeholder="Ví dụ: 001234/ĐN-CCHN"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    color: '#0F2C59',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
                 />
               </div>
 
-              {/* Số điện thoại */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Số điện thoại liên hệ:
-                </label>
+              <div className="prof-field">
+                <label><FaPhone /> Số điện thoại liên hệ</label>
                 <input
                   type="tel"
                   value={profileData.phone}
                   onChange={(e) => setProfileData(prev => ({ ...prev, phone: e.target.value }))}
                   placeholder="Ví dụ: 0912345678 hoặc máy nhánh nội bộ"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    color: '#0F2C59',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
                 />
               </div>
 
-              {/* Email */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Email công vụ / liên hệ:
-                </label>
+              <div className="prof-field">
+                <label><FaEnvelope /> Email công vụ / liên hệ</label>
                 <input
                   type="email"
                   value={profileData.email}
                   onChange={(e) => setProfileData(prev => ({ ...prev, email: e.target.value }))}
                   placeholder="Ví dụ: bacsi.nguyenvana@gmail.com"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    color: '#0F2C59',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
                 />
               </div>
 
-              {/* Khoa phòng (Chỉ đọc) */}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#64748B', marginBottom: '0.4rem' }}>
-                  Khoa / Phòng công tác (Cố định):
-                </label>
+              <div className="prof-field">
+                <label><FaHospital /> Khoa / Phòng công tác (Cố định)</label>
                 <input
                   type="text"
                   disabled
                   value={user?.departmentName || 'Trung Tâm Y Tế'}
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #E2E8F0',
-                    backgroundColor: '#F8FAFC',
-                    fontSize: '0.9rem',
-                    fontWeight: '700',
-                    color: '#64748B',
-                    boxSizing: 'border-box'
-                  }}
                 />
               </div>
             </div>
 
-            {/* Ghi chú / Bio */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                Ghi chú chuyên môn / Quá trình công tác:
-              </label>
+            <div className="prof-field">
+              <label>Ghi chú chuyên môn / Quá trình công tác</label>
               <textarea
                 rows={3}
                 value={profileData.bio}
                 onChange={(e) => setProfileData(prev => ({ ...prev, bio: e.target.value }))}
                 placeholder="Ghi chú thêm về ca trực, lĩnh vực phụ trách hoặc thông tin liên lạc khẩn cấp..."
-                style={{
-                  width: '100%',
-                  padding: '0.75rem 0.95rem',
-                  borderRadius: '10px',
-                  border: '1.5px solid #CBD5E1',
-                  fontSize: '0.88rem',
-                  color: '#0F2C59',
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                  resize: 'vertical'
-                }}
               />
             </div>
 
-            {/* Submit Bar */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1.5px solid #F1F5F9', paddingTop: '1.25rem' }}>
-              <button
-                type="submit"
-                disabled={saving}
-                style={{
-                  backgroundColor: '#2563EB',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '12px',
-                  padding: '0.75rem 2rem',
-                  fontWeight: '800',
-                  fontSize: '0.92rem',
-                  cursor: saving ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.3)',
-                  transition: 'all 0.15s ease'
-                }}
-              >
-                {saving ? 'Đang lưu...' : <><FaSave /> Lưu Thay Đổi Hồ Sơ</>}
+            <div className="prof-card-footer">
+              <button type="submit" disabled={saving} className="prof-btn primary">
+                <FaSave /> {saving ? 'Đang lưu...' : 'Lưu Thay Đổi Hồ Sơ'}
               </button>
             </div>
           </form>
         )}
 
-        {/* ========================================================= */}
-        {/* TAB 2: THỐNG KÊ HOẠT ĐỘNG & BIỂU MẪU ĐƯỢC PHÂN QUYỀN      */}
-        {/* ========================================================= */}
+        {/* TAB 2: PHÂN QUYỀN TRUY CẬP */}
         {activeTab === 'stats' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            
-            {/* KPI Cards Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', border: '1px solid #E2E8F0', padding: '1.25rem', boxShadow: '0 4px 14px rgba(15, 44, 89, 0.04)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#EFF6FF', color: '#2563EB', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.35rem' }}>
-                  <FaCalendarAlt />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '800', textTransform: 'uppercase' }}>BÁO CÁO GIAO BAN</div>
-                  <div style={{ fontSize: '1.55rem', fontWeight: '900', color: '#0F2C59' }}>{stats?.totalReports || 0}</div>
-                </div>
-              </div>
-
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', border: '1px solid #E2E8F0', padding: '1.25rem', boxShadow: '0 4px 14px rgba(15, 44, 89, 0.04)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#DCFCE7', color: '#16A34A', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.35rem' }}>
-                  <FaFileAlt />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '800', textTransform: 'uppercase' }}>BẢN GHI BIỂU MẪU ĐÃ NỘP</div>
-                  <div style={{ fontSize: '1.55rem', fontWeight: '900', color: '#16A34A' }}>{stats?.totalCustomSubmissions || 0}</div>
-                </div>
-              </div>
-
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', border: '1px solid #E2E8F0', padding: '1.25rem', boxShadow: '0 4px 14px rgba(15, 44, 89, 0.04)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#FEF3C7', color: '#D97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.35rem' }}>
-                  <FaProcedures />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '800', textTransform: 'uppercase' }}>CA BỆNH GIAO BAN</div>
-                  <div style={{ fontSize: '1.55rem', fontWeight: '900', color: '#D97706' }}>{stats?.totalCases || 0}</div>
-                </div>
-              </div>
-
-              <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', border: '1px solid #E2E8F0', padding: '1.25rem', boxShadow: '0 4px 14px rgba(15, 44, 89, 0.04)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#F3E8FF', color: '#7E22CE', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.35rem' }}>
-                  <FaShieldAlt />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '800', textTransform: 'uppercase' }}>BIỂU MẪU ĐƯỢC CẤP QUYỀN</div>
-                  <div style={{ fontSize: '1.55rem', fontWeight: '900', color: '#7E22CE' }}>{stats?.totalFormsAccessible || 0}</div>
-                </div>
+          <section className="prof-card">
+            <div className="prof-card-head">
+              <div>
+                <h3>Phân Hệ & Quyền Thao Tác Được Cấp</h3>
+                <p>Danh sách chính xác các chức năng và phạm vi khoa phòng mà tài khoản này đang được phép sử dụng.</p>
               </div>
             </div>
 
-            {/* List of Accessible Forms */}
-            <div style={{
-              backgroundColor: '#FFFFFF',
-              borderRadius: '24px',
-              border: '1.5px solid #E2E8F0',
-              padding: '1.75rem 2rem',
-              boxShadow: '0 6px 24px rgba(15, 44, 89, 0.04)'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '900', color: '#0F2C59' }}>
-                    Danh Sách Biểu Mẫu Bạn Có Quyền Truy Cập
-                  </h3>
-                  <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: '#64748B' }}>
-                    Phân định rõ biểu mẫu bạn được phép điền nộp dữ liệu hoặc chỉ có quyền xem báo cáo.
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <span style={{ backgroundColor: '#DCFCE7', color: '#15803D', padding: '0.3rem 0.75rem', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '800' }}>
-                    ✍️ Được nộp: {stats?.editableFormsCount || 0}
-                  </span>
-                  <span style={{ backgroundColor: '#FEF3C7', color: '#92400E', padding: '0.3rem 0.75rem', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '800' }}>
-                    👁️ Chỉ xem: {stats?.viewOnlyFormsCount || 0}
-                  </span>
-                </div>
+            {grantedPages.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '2.75rem 1rem', color: '#94A3B8' }}>
+                <FaShieldAlt style={{ fontSize: '2.4rem', marginBottom: '0.65rem', opacity: 0.45 }} />
+                <p style={{ margin: 0, fontWeight: 700, color: '#64748B' }}>
+                  Tài khoản chưa được cấp quyền truy cập phân hệ nào.
+                </p>
               </div>
+            ) : (
+              <div className="prof-grants-grid">
+                {grantedPages.map(page => (
+                  <article key={page.key} className="prof-grant-card">
+                    <div>
+                      <span className="prof-grant-group">{page.group}</span>
+                      <h4 className="prof-grant-title">{page.label}</h4>
+                      <p className="prof-grant-desc">{page.description}</p>
+                      {page.departmentsLabel && (
+                        <div className="prof-grant-scope">Phạm vi khoa: {page.departmentsLabel}</div>
+                      )}
+                    </div>
 
-              {accessibleForms.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#94A3B8' }}>
-                  <FaFileAlt style={{ fontSize: '2.5rem', marginBottom: '0.75rem', opacity: 0.5 }} />
-                  <p style={{ margin: 0, fontWeight: '700' }}>Chưa có biểu mẫu nào được phân quyền cho tài khoản này.</p>
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1rem' }}>
-                  {accessibleForms.map(form => {
-                    const isEdit = form.userPermission === 'edit';
-                    return (
-                      <div
-                        key={form.id}
-                        style={{
-                          backgroundColor: '#F8FAFC',
-                          borderRadius: '16px',
-                          border: '1.5px solid #E2E8F0',
-                          borderLeft: `5px solid ${isEdit ? '#10B981' : '#F59E0B'}`,
-                          padding: '1.1rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'space-between',
-                          gap: '0.85rem'
-                        }}
-                      >
-                        <div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                            <span style={{
-                              backgroundColor: isEdit ? '#DCFCE7' : '#FEF3C7',
-                              color: isEdit ? '#15803D' : '#92400E',
-                              padding: '0.2rem 0.6rem',
-                              borderRadius: '6px',
-                              fontSize: '0.72rem',
-                              fontWeight: '800'
-                            }}>
-                              {isEdit ? '✍️ Được Nộp Báo Cáo' : '👁️ Chỉ Xem Dữ Liệu'}
-                            </span>
-                            <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#64748B' }}>
-                              /{form.code}
-                            </span>
-                          </div>
-                          <div style={{ fontWeight: '800', color: '#0F2C59', fontSize: '0.96rem' }}>
-                            {form.title}
-                          </div>
-                          {form.description && (
-                            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '0.2rem' }}>
-                              {form.description}
-                            </div>
-                          )}
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #E2E8F0', paddingTop: '0.65rem' }}>
-                          <span style={{ fontSize: '0.76rem', color: '#64748B', fontWeight: '700' }}>
-                            {form.total_submissions || 0} bản ghi
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => navigate(isEdit ? `/custom-forms/${form.code}` : `/custom-forms/${form.code}/view`)}
-                            style={{
-                              backgroundColor: isEdit ? '#2563EB' : '#475569',
-                              color: '#FFFFFF',
-                              border: 'none',
-                              borderRadius: '8px',
-                              padding: '0.35rem 0.75rem',
-                              fontWeight: '800',
-                              fontSize: '0.76rem',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.3rem'
-                            }}
-                          >
-                            {isEdit ? <><FaEdit /> Nhập Liệu</> : <><FaEye /> Xem Dữ Liệu</>}
-                          </button>
-                        </div>
+                    <div className="prof-grant-footer">
+                      <div className="prof-grant-actions">
+                        {(page.actions || []).map(label => (
+                          <span key={label} className="prof-action-tag">{label}</span>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-          </div>
+                      <button
+                        type="button"
+                        className="prof-btn primary"
+                        style={{ padding: '0.38rem 0.78rem', fontSize: '0.76rem', borderRadius: 9 }}
+                        onClick={() => navigate(resolvePageTarget(page.route))}
+                      >
+                        Mở trang <FaArrowRight size={10} />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
-        {/* ========================================================= */}
-        {/* TAB 3: CHỮ KÝ ĐIỆN TỬ MẪU (DIGITAL SIGNATURE PAD)         */}
-        {/* ========================================================= */}
+        {/* TAB 3: CHỮ KÝ ĐIỆN TỬ MẪU */}
         {activeTab === 'signature' && (
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '24px',
-            border: '1.5px solid #E2E8F0',
-            padding: '2rem 2.2rem',
-            boxShadow: '0 6px 24px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.5rem'
-          }}>
-            <div style={{ borderBottom: '1.5px solid #F1F5F9', paddingBottom: '0.85rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '900', color: '#0F2C59' }}>
-                Quản Lý Chữ Ký Điện Tử Mẫu
-              </h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: '#64748B' }}>
-                Ký tay trực tiếp trên khung dưới đây. Khi in phiếu báo cáo giao ban chuyên môn, hệ thống sẽ tự động chèn chữ ký của bạn vào chân trang.
-              </p>
+          <section className="prof-card">
+            <div className="prof-card-head">
+              <div>
+                <h3>Quản Lý Chữ Ký Điện Tử Mẫu</h3>
+                <p>Ký trực tiếp trong khung bên dưới để sử dụng tự động trên phiếu in báo cáo giao ban.</p>
+              </div>
+              <button type="button" onClick={handleClearSignature} className="prof-btn danger-soft" style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem' }}>
+                <FaEraser /> Xóa để ký lại
+              </button>
             </div>
 
-            <div style={{
-              backgroundColor: '#F8FAFC',
-              borderRadius: '16px',
-              border: '2px dashed #CBD5E1',
-              padding: '1.25rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: '0.85rem'
-            }}>
-              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: '800', color: '#0F2C59', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <FaSignature style={{ color: '#2563EB' }} /> Khung ký tay điện tử:
-                </span>
-                <button
-                  type="button"
-                  onClick={handleClearSignature}
-                  style={{
-                    backgroundColor: '#FEE2E2',
-                    color: '#DC2626',
-                    border: 'none',
-                    borderRadius: '8px',
-                    padding: '0.35rem 0.75rem',
-                    fontSize: '0.78rem',
-                    fontWeight: '800',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.3rem'
-                  }}
-                >
-                  <FaEraser /> Xóa chữ ký để vẽ lại
-                </button>
+            <div className="prof-sig-stage">
+              <div className="prof-sig-canvas-wrap">
+                <canvas
+                  ref={canvasRef}
+                  width={580}
+                  height={185}
+                  className="prof-sig-canvas"
+                  onMouseDown={startDrawing}
+                  onMouseMove={draw}
+                  onMouseUp={stopDrawing}
+                  onMouseLeave={stopDrawing}
+                  onTouchStart={startDrawing}
+                  onTouchMove={draw}
+                  onTouchEnd={stopDrawing}
+                />
+                <div className="prof-sig-guide">
+                  <span>Ký tên tại đây</span>
+                </div>
               </div>
-
-              <canvas
-                ref={canvasRef}
-                width={560}
-                height={170}
-                onMouseDown={startDrawing}
-                onMouseMove={draw}
-                onMouseUp={stopDrawing}
-                onMouseLeave={stopDrawing}
-                onTouchStart={startDrawing}
-                onTouchMove={draw}
-                onTouchEnd={stopDrawing}
-                style={{
-                  width: '100%',
-                  maxWidth: '560px',
-                  height: '170px',
-                  backgroundColor: '#FFFFFF',
-                  borderRadius: '12px',
-                  border: '1.5px solid #CBD5E1',
-                  cursor: 'crosshair',
-                  touchAction: 'none',
-                  boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.04)'
-                }}
-              />
-              <span style={{ fontSize: '0.74rem', color: '#94A3B8', fontStyle: 'italic' }}>
-                Mẹo: Có thể dùng chuột, bút cảm ứng hoặc vuốt ngón tay trên điện thoại / máy tính bảng để ký.
+              <span style={{ fontSize: '0.76rem', color: '#64748B' }}>
+                Hỗ trợ ký bằng chuột, bút cảm ứng hoặc ngón tay trên điện thoại / máy tính bảng.
               </span>
             </div>
 
-            {/* Save Signature Action Bar */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.85rem', borderTop: '1.5px solid #F1F5F9', paddingTop: '1.25rem' }}>
-              <button
-                type="button"
-                onClick={handleSaveSignature}
-                disabled={saving}
-                style={{
-                  backgroundColor: '#10B981',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '12px',
-                  padding: '0.75rem 2rem',
-                  fontWeight: '800',
-                  fontSize: '0.92rem',
-                  cursor: saving ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
-                }}
-              >
-                {saving ? 'Đang lưu...' : <><FaSave /> Lưu Chữ Ký Điện Tử Mẫu</>}
+            <div className="prof-card-footer">
+              <button type="button" onClick={handleSaveSignature} disabled={saving} className="prof-btn success">
+                <FaSave /> {saving ? 'Đang lưu...' : 'Lưu Chữ Ký Điện Tử Mẫu'}
               </button>
             </div>
-          </div>
+          </section>
         )}
 
-        {/* ========================================================= */}
-        {/* TAB 4: BẢO MẬT & ĐỔI MẬT KHẨU TÀI KHOẢN                   */}
-        {/* ========================================================= */}
+        {/* TAB 4: BẢO MẬT & ĐỔI MẬT KHẨU */}
         {activeTab === 'security' && (
-          <form onSubmit={handleChangePassword} style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '24px',
-            border: '1.5px solid #E2E8F0',
-            padding: '2rem 2.2rem',
-            boxShadow: '0 6px 24px rgba(15, 44, 89, 0.04)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.5rem'
-          }}>
-            <div style={{ borderBottom: '1.5px solid #F1F5F9', paddingBottom: '0.85rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: '900', color: '#0F2C59' }}>
-                Bảo Mật & Đổi Mật Khẩu
-              </h3>
-              <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem', color: '#64748B' }}>
-                Khuyến nghị đổi mật khẩu định kỳ 3–6 tháng để bảo đảm an toàn dữ liệu y tế.
-              </p>
+          <form onSubmit={handleChangePassword} className="prof-card">
+            <div className="prof-card-head">
+              <div>
+                <h3>Bảo Mật & Đổi Mật Khẩu</h3>
+                <p>Thay đổi mật khẩu định kỳ để đảm bảo an toàn dữ liệu báo cáo giao ban toàn viện.</p>
+              </div>
             </div>
 
-            <div style={{ maxWidth: '480px', display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
-              
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Mật khẩu hiện tại: <span style={{ color: '#DC2626' }}>*</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passwordData.currentPassword}
-                  onChange={(e) => setPasswordData(prev => ({ ...prev, currentPassword: e.target.value }))}
-                  placeholder="Nhập mật khẩu đang sử dụng"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
-                />
+            <div className="prof-security-grid">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div className="prof-field">
+                  <label><FaLock /> Mật khẩu hiện tại <span style={{ color: '#DC2626' }}>*</span></label>
+                  <div className="prof-pw-wrap">
+                    <input
+                      type={showPw.current ? 'text' : 'password'}
+                      required
+                      value={passwordData.currentPassword}
+                      onChange={(e) => setPasswordData(prev => ({ ...prev, currentPassword: e.target.value }))}
+                      placeholder="Nhập mật khẩu đang sử dụng"
+                    />
+                    <button
+                      type="button"
+                      className="prof-pw-eye"
+                      aria-label="Hiện/ẩn mật khẩu hiện tại"
+                      onClick={() => setShowPw(p => ({ ...p, current: !p.current }))}
+                    >
+                      {showPw.current ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="prof-field">
+                  <label><FaKey /> Mật khẩu mới <span style={{ color: '#DC2626' }}>*</span></label>
+                  <div className="prof-pw-wrap">
+                    <input
+                      type={showPw.next ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={passwordData.newPassword}
+                      onChange={(e) => setPasswordData(prev => ({ ...prev, newPassword: e.target.value }))}
+                      placeholder="Tối thiểu 6 ký tự"
+                    />
+                    <button
+                      type="button"
+                      className="prof-pw-eye"
+                      aria-label="Hiện/ẩn mật khẩu mới"
+                      onClick={() => setShowPw(p => ({ ...p, next: !p.next }))}
+                    >
+                      {showPw.next ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="prof-field">
+                  <label><FaCheckCircle /> Xác nhận mật khẩu mới <span style={{ color: '#DC2626' }}>*</span></label>
+                  <div className="prof-pw-wrap">
+                    <input
+                      type={showPw.confirm ? 'text' : 'password'}
+                      required
+                      value={passwordData.confirmPassword}
+                      onChange={(e) => setPasswordData(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                      placeholder="Nhập lại mật khẩu mới"
+                    />
+                    <button
+                      type="button"
+                      className="prof-pw-eye"
+                      aria-label="Hiện/ẩn xác nhận mật khẩu"
+                      onClick={() => setShowPw(p => ({ ...p, confirm: !p.confirm }))}
+                    >
+                      {showPw.confirm ? <FaEyeSlash /> : <FaEye />}
+                    </button>
+                  </div>
+                  {passwordData.confirmPassword && passwordData.confirmPassword !== passwordData.newPassword && (
+                    <span style={{ display: 'block', marginTop: '0.35rem', fontSize: '0.76rem', color: '#DC2626', fontWeight: 700 }}>
+                      Mật khẩu xác nhận chưa trùng khớp.
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Mật khẩu mới: <span style={{ color: '#DC2626' }}>*</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passwordData.newPassword}
-                  onChange={(e) => setPasswordData(prev => ({ ...prev, newPassword: e.target.value }))}
-                  placeholder="Tối thiểu 6 ký tự"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.4rem' }}>
-                  Xác nhận mật khẩu mới: <span style={{ color: '#DC2626' }}>*</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passwordData.confirmPassword}
-                  onChange={(e) => setPasswordData(prev => ({ ...prev, confirmPassword: e.target.value }))}
-                  placeholder="Nhập lại mật khẩu mới"
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.95rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.9rem',
-                    outline: 'none',
-                    boxSizing: 'border-box'
-                  }}
-                />
-              </div>
-
+              <aside className="prof-security-tips">
+                <h4><FaShieldAlt style={{ color: '#2563EB' }} /> Khuyến nghị bảo mật</h4>
+                <ul>
+                  <li>Sử dụng tối thiểu 6 ký tự, kết hợp chữ cái và chữ số để tăng độ an toàn.</li>
+                  <li>Không dùng lại mật khẩu mặc định ban đầu hoặc chia sẻ tài khoản cho người khác.</li>
+                  <li>Nếu quên mật khẩu, có thể gửi yêu cầu cấp lại trực tiếp tại màn hình đăng nhập.</li>
+                </ul>
+              </aside>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-start', borderTop: '1.5px solid #F1F5F9', paddingTop: '1.25rem' }}>
-              <button
-                type="submit"
-                disabled={changingPassword}
-                style={{
-                  backgroundColor: '#0F2C59',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  borderRadius: '12px',
-                  padding: '0.75rem 2rem',
-                  fontWeight: '800',
-                  fontSize: '0.92rem',
-                  cursor: changingPassword ? 'not-allowed' : 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  boxShadow: '0 4px 14px rgba(15, 44, 89, 0.25)'
-                }}
-              >
-                {changingPassword ? 'Đang cập nhật...' : <><FaKey /> Đổi Mật Khẩu Ngay</>}
+            <div className="prof-card-footer" style={{ justifyContent: 'flex-start' }}>
+              <button type="submit" disabled={changingPassword} className="prof-btn navy">
+                <FaKey /> {changingPassword ? 'Đang cập nhật...' : 'Đổi Mật Khẩu Ngay'}
               </button>
             </div>
           </form>
         )}
-
+        </div>
       </main>
 
-      {/* ========================================================= */}
-      {/* AVATAR MANAGEMENT MODAL                                   */}
-      {/* ========================================================= */}
+      <Footer />
+
+      {/* AVATAR PICKER MODAL */}
       {showAvatarModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(15, 44, 89, 0.75)',
-          backdropFilter: 'blur(5px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '1rem',
-          zIndex: 99999
-        }}>
-          <div style={{
-            backgroundColor: '#FFFFFF',
-            borderRadius: '24px',
-            maxWidth: '560px',
-            width: '100%',
-            padding: '2rem',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1.5rem',
-            maxHeight: '90vh',
-            overflowY: 'auto'
-          }}>
-            
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #F1F5F9', paddingBottom: '0.85rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: '900', color: '#0F2C59', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <FaCamera style={{ color: '#2563EB' }} /> Chọn Ảnh Đại Diện
+        <div className="prof-modal-backdrop" onClick={() => setShowAvatarModal(false)}>
+          <div className="prof-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Chọn ảnh đại diện">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #EDF2F7', paddingBottom: '0.85rem' }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: '#0F2C59', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <FaCamera style={{ color: '#2563EB' }} /> Cập Nhật Ảnh Đại Diện
               </h3>
               <button
                 type="button"
+                aria-label="Đóng"
                 onClick={() => setShowAvatarModal(false)}
-                style={{ backgroundColor: '#F1F5F9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#64748B' }}
+                style={{ backgroundColor: '#F1F5F9', border: 'none', borderRadius: '50%', width: 32, height: 32, display: 'grid', placeItems: 'center', cursor: 'pointer', color: '#64748B' }}
               >
                 <FaTimes />
               </button>
             </div>
 
-            {/* Section 1: Presets (0 DB Cost) */}
             <div>
-              <div style={{ fontSize: '0.85rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.75rem' }}>
-                1. Chọn Avatar Biểu Tượng Y Tế Mẫu (Tiết kiệm dung lượng):
+              <div style={{ fontSize: '0.83rem', fontWeight: 800, color: '#0F2C59', marginBottom: '0.65rem' }}>
+                1. Biểu tượng y tế có sẵn (tải nhanh, 0 KB dữ liệu)
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
-                {AVATAR_PRESETS.map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleSelectPresetAvatar(preset.id)}
-                    style={{
-                      backgroundColor: preset.bg,
-                      border: profileData.avatar_url === preset.id ? `2.5px solid ${preset.color}` : '1.5px solid #CBD5E1',
-                      borderRadius: '16px',
-                      padding: '0.85rem 0.5rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      cursor: 'pointer',
-                      transition: 'transform 0.15s ease'
-                    }}
-                  >
-                    <span style={{ fontSize: '1.85rem' }}>{preset.icon}</span>
-                    <span style={{ fontSize: '0.72rem', fontWeight: '800', color: preset.color, textAlign: 'center' }}>
-                      {preset.label}
-                    </span>
-                  </button>
-                ))}
+              <div className="prof-preset-grid">
+                {AVATAR_PRESETS.map(preset => {
+                  const selected = profileData.avatar_url === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={uploadingAvatar}
+                      className="prof-preset-btn"
+                      onClick={() => handleSelectPresetAvatar(preset.id)}
+                      style={{
+                        backgroundColor: preset.bg,
+                        border: selected ? `2.5px solid ${preset.color}` : '1.5px solid #E2E8F0'
+                      }}
+                    >
+                      <span style={{ fontSize: '1.75rem', lineHeight: 1 }}>{preset.icon}</span>
+                      <span style={{ fontSize: '0.71rem', fontWeight: 800, color: preset.color, textAlign: 'center' }}>
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Section 2: Upload File (Auto-Compressed to Cloud URL) */}
-            <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '1rem' }}>
-              <div style={{ fontSize: '0.85rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.5rem' }}>
-                2. Tải ảnh từ máy tính / điện thoại (Tự động nén siêu nhẹ):
+            <div style={{ borderTop: '1px solid #EDF2F7', paddingTop: '1rem' }}>
+              <div style={{ fontSize: '0.83rem', fontWeight: 800, color: '#0F2C59', marginBottom: '0.55rem' }}>
+                2. Tải ảnh từ thiết bị (tự động nén gọn 280×280px)
               </div>
               <label style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '0.65rem',
+                gap: '0.6rem',
                 backgroundColor: '#EFF6FF',
-                color: '#1E40AF',
+                color: '#1D4ED8',
                 border: '1.5px dashed #93C5FD',
                 borderRadius: '12px',
-                padding: '0.85rem 1rem',
+                padding: '0.9rem 1rem',
                 cursor: uploadingAvatar ? 'not-allowed' : 'pointer',
-                fontWeight: '800',
-                fontSize: '0.86rem'
+                fontWeight: 800,
+                fontSize: '0.85rem'
               }}>
-                <FaCloudUploadAlt style={{ fontSize: '1.3rem' }} />
-                {uploadingAvatar ? 'Đang nén và tải ảnh...' : 'Chọn tệp ảnh đại diện'}
+                <FaCloudUploadAlt style={{ fontSize: '1.25rem' }} />
+                {uploadingAvatar ? 'Đang xử lý ảnh...' : 'Chọn ảnh từ máy tính / điện thoại'}
                 <input
                   type="file"
                   accept="image/*"
@@ -1436,50 +835,22 @@ const ProfilePage = () => {
               </label>
             </div>
 
-            {/* Section 3: Direct URL */}
-            <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '1rem' }}>
-              <div style={{ fontSize: '0.85rem', fontWeight: '800', color: '#0F2C59', marginBottom: '0.5rem' }}>
-                3. Hoặc dán trực tiếp đường dẫn URL ảnh:
-              </div>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input
-                  type="url"
-                  value={customAvatarUrl}
-                  onChange={(e) => setCustomAvatarUrl(e.target.value)}
-                  placeholder="https://example.com/avatar.jpg"
-                  style={{
-                    flex: 1,
-                    padding: '0.65rem 0.85rem',
-                    borderRadius: '10px',
-                    border: '1.5px solid #CBD5E1',
-                    fontSize: '0.86rem',
-                    outline: 'none'
-                  }}
-                />
+            {profileData.avatar_url && (
+              <div style={{ borderTop: '1px solid #EDF2F7', paddingTop: '0.9rem', display: 'flex', justifyContent: 'flex-end' }}>
                 <button
                   type="button"
-                  onClick={handleApplyCustomAvatarUrl}
-                  disabled={uploadingAvatar || !customAvatarUrl.trim()}
-                  style={{
-                    backgroundColor: '#2563EB',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    borderRadius: '10px',
-                    padding: '0.65rem 1.25rem',
-                    fontWeight: '800',
-                    fontSize: '0.84rem',
-                    cursor: 'pointer'
-                  }}
+                  className="prof-btn danger-soft"
+                  disabled={uploadingAvatar}
+                  onClick={() => handleSelectPresetAvatar('')}
+                  style={{ padding: '0.48rem 0.9rem', fontSize: '0.8rem' }}
                 >
-                  Áp Dụng
+                  <FaTrashAlt /> Đặt lại chữ cái mặc định
                 </button>
               </div>
-            </div>
-
+            )}
           </div>
         </div>
       )}
-
     </div>
   );
 };

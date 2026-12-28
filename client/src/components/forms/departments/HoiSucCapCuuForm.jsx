@@ -116,8 +116,8 @@ const HoiSucCapCuuForm = ({ doctorName, formData = {}, setFormData = () => {}, t
               step="1" 
               value={pk21.pk21_tongSo || pk21.pk21_tongSoKham || ''} 
               onChange={(e) => {
-                handlePk21Change('pk21_tongSo', e.target.value);
-                handlePk21Change('pk21_tongSoKham', e.target.value);
+                const val = e.target.value;
+                setFormData({ ...(formData || {}), pk21: { ...pk21, pk21_tongSo: val, pk21_tongSoKham: val } });
               }} 
               placeholder="VD: 15"
             />
